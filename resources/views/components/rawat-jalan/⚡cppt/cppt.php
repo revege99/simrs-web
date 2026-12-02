@@ -1,0 +1,1112 @@
+<?php
+
+use App\Actions\CpptCatalog;
+use App\Actions\DeleteCpptRecords;
+use App\Actions\PcareClient;
+use App\Actions\SavePcareBridging;
+use App\Actions\WriteCpptCatalog;
+use Flux\Flux;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Pagination\Paginator;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Locked;
+use Livewire\Component;
+use Livewire\WithPagination;
+
+new class extends Component
+{
+    use WithPagination;
+
+    #[Locked]
+    public bool $examinerPickerOpen = false;
+
+    #[Locked]
+    public ?string $selectedExaminerName = null;
+
+    #[Locked]
+    public ?string $selectedExaminerCode = null;
+
+    public string $examinerSearch = '';
+
+    private const PCARE_HISTORY = [
+        'kunjungan' => ['pcare_kunjungan_umum', 'Kunjungan'],
+        'subspesialis' => ['pcare_rujuk_subspesialis', 'Rujukan Spesialis'],
+        'khusus' => ['pcare_rujuk_khusus', 'Rujukan Khusus'],
+    ];
+
+    #[Locked]
+    public ?array $selectedBridgingRecord = null;
+
+    #[Locked]
+    public bool $bridgingFormOpen = false;
+
+    #[Locked]
+    public ?array $bridgingParticipant = null;
+
+    #[Locked]
+    public ?string $bridgingParticipantNotice = null;
+
+    #[Locked]
+    public array $referralSpecialists = [];
+
+    #[Locked]
+    public ?array $referralSpecialist = null;
+
+    #[Locked]
+    public ?array $referralSubspecialists = null;
+
+    #[Locked]
+    public ?array $referralSubspecialist = null;
+
+    #[Locked]
+    public ?array $referralFacilities = null;
+
+    #[Locked]
+    public ?array $referralFacility = null;
+
+    #[Locked]
+    public ?array $referralProviders = null;
+
+    #[Locked]
+    public ?array $referralProvider = null;
+
+    public string $referralDate = '';
+
+    private const SPECIAL_REFERRAL_CODES = [
+        'IGD' => 'ALIH RAWAT',
+        'HDL' => 'HEMODIALISA',
+        'JIW' => 'JIWA',
+        'KLT' => 'KUSTA',
+        'PAR' => 'TB-MDR',
+        'KEM' => 'SARANA KEMOTERAPI',
+        'RAT' => 'SARANA RADIOTERAPI',
+        'HIV' => 'HIV-ODHA',
+    ];
+
+    public string $specialReferralCode = '';
+
+    #[Locked]
+    public ?array $specialReferralProviders = null;
+
+    #[Locked]
+    public ?array $specialReferralProvider = null;
+
+    private const BLOOD_DISORDER_CODES = ['THA' => 'THALASEMIA', 'HEM' => 'HEMOFILI'];
+
+    private const BLOOD_DISORDER_SUBSPECIALISTS = [
+        3 => 'PENYAKIT DALAM',
+        8 => 'HEMATOLOGI - ONKOLOGI MEDIK',
+        26 => 'ANAK',
+        30 => 'ANAK HEMATOLOGI ONKOLOGI',
+    ];
+
+    public string $bloodDisorderCode = '';
+
+    public string $bloodDisorderSubspecialist = '';
+
+    #[Locked]
+    public ?array $bloodDisorderProviders = null;
+
+    #[Locked]
+    public ?array $bloodDisorderProvider = null;
+
+    public ?string $bridgingStartDate = null;
+
+    public ?string $bridgingEndDate = null;
+
+    #[Locked]
+    public array $bridgingPeriod = [];
+
+    private const SECTIONS = [
+        'pemeriksaan' => ['Pemeriksaan', 'clipboard-document-list'],
+        'diagnosa' => ['Diagnosa', 'clipboard-document-check'],
+        'resep' => ['Input Resep', 'document-plus'],
+        'bridging' => ['Bridging', 'link'],
+    ];
+
+    private const NOTES = [
+        'keluhan' => 'Subjek',
+        'pemeriksaan' => 'Objek',
+        'penilaian' => 'Assessment',
+        'rtl' => 'Plan',
+        'instruksi' => 'Instruksi',
+        'evaluasi' => 'Evaluasi',
+    ];
+
+    private const VITALS = [
+        'suhu_tubuh' => ['Suhu (°C)', 5],
+        'tensi' => ['Tensi (mmHg)', 8],
+        'berat' => ['Berat Badan (kg)', 5],
+        'tinggi' => ['Tinggi Badan (cm)', 5],
+        'respirasi' => ['RR (/menit)', 3],
+        'nadi' => ['Nadi (/menit)', 3],
+        'spo2' => ['SpO₂ (%)', 3],
+        'gcs' => ['GCS (E/V/M)', 10],
+        'lingkar_perut' => ['LP (cm)', 5],
+    ];
+
+    private const CONSCIOUSNESS = [
+        'Compos Mentis', 'Somnolence', 'Sopor', 'Coma', 'Alert', 'Confusion',
+        'Voice', 'Pain', 'Unresponsive', 'Apatis', 'Delirium',
+    ];
+
+    #[Locked]
+    public string $visitNumber = '';
+
+    #[Locked]
+    public string $section = 'pemeriksaan';
+
+    #[Locked]
+    public string $tab = 'input';
+
+    public string $examDate = '';
+
+    public string $examTime = '';
+
+    public bool $clockRunning = true;
+
+    public array $notes = [];
+
+    public array $vitals = [];
+
+    public string $consciousness = 'Compos Mentis';
+
+    public string $allergy = '';
+
+    #[Locked]
+    public ?string $prescriptionNumber = null;
+
+    public array $selectedRecords = [];
+
+    #[Locked]
+    public array $pendingDeletion = [];
+
+    #[Locked]
+    public ?array $editingExamination = null;
+
+    public function boot(): void
+    {
+        Gate::authorize('view-khanza-cppt');
+    }
+
+    public function mount(string $visitNumber, string $section): void
+    {
+        abort_unless(isset(self::SECTIONS[$section]), 404);
+
+        $this->visitNumber = $visitNumber;
+        $this->section = $section;
+        $this->visit;
+
+        $now = now('Asia/Jakarta');
+        $this->examDate = $now->toDateString();
+        $this->examTime = $now->format('H:i:s');
+
+        if ($section === 'resep') {
+            $this->generatePrescriptionNumber(app(CpptCatalog::class));
+        } elseif ($section === 'bridging') {
+            $this->bridgingStartDate = $this->examDate;
+            $this->bridgingEndDate = $this->examDate;
+            $this->bridgingPeriod = [
+                'bridgingStartDate' => $this->bridgingStartDate,
+                'bridgingEndDate' => $this->bridgingEndDate,
+            ];
+        }
+    }
+
+    public function openExaminerPicker(): void
+    {
+        $this->authorizeExaminerPicker();
+        $this->reset('examinerSearch');
+        $this->examinerPickerOpen = true;
+        $this->modal('cppt-examiner-picker')->show();
+    }
+
+    public function closeExaminerPicker(): void
+    {
+        $this->examinerPickerOpen = false;
+    }
+
+    #[Computed]
+    public function examinerOptions(): Collection
+    {
+        $this->authorizeExaminerPicker();
+        $term = '%'.mb_substr(trim($this->examinerSearch), 0, 100).'%';
+
+        return DB::connection('khanza')->table('dokter')->where('status', '1')
+            ->where(fn (Builder $query) => $query->where('kd_dokter', 'like', $term)->orWhere('nm_dokter', 'like', $term))
+            ->orderBy('nm_dokter')->orderBy('kd_dokter')->limit(25)->get(['kd_dokter', 'nm_dokter']);
+    }
+
+    public function selectExaminer(string $code): void
+    {
+        $this->authorizeExaminerPicker();
+        abort_unless($this->examinerPickerOpen && mb_strlen($code) <= 20, 404);
+        $name = DB::connection('khanza')->table('dokter')->where('status', '1')->where('kd_dokter', $code)->value('nm_dokter');
+        abort_if(blank($name), 404);
+        $this->selectedExaminerName = $name;
+        $this->selectedExaminerCode = $code;
+        $this->closeExaminerPicker();
+        $this->modal('cppt-examiner-picker')->close();
+    }
+
+    private function authorizeExaminerPicker(): void
+    {
+        abort_unless($this->section === 'pemeriksaan' && auth()->user()?->khanza_admin, 403);
+        $this->visit;
+    }
+
+    public function showTab(string $tab): void
+    {
+        abort_unless(in_array($this->section, ['diagnosa', 'resep'], true) && in_array($tab, ['input', 'data'], true), 404);
+        $this->tab = $tab;
+        $this->reset(['selectedRecords', 'pendingDeletion']);
+        $this->resetValidation('deletion');
+    }
+
+    public function startNew(): void
+    {
+        abort_unless($this->section === 'pemeriksaan' && $this->canSaveSection && $this->editingExamination !== null, 403);
+
+        $now = now('Asia/Jakarta');
+        $this->examDate = $now->toDateString();
+        $this->examTime = $now->format('H:i:s');
+        $this->reset(['editingExamination', 'clockRunning', 'notes', 'vitals', 'consciousness', 'allergy']);
+        $this->resetValidation('examination');
+    }
+
+    public function confirmDeletion(): void
+    {
+        abort_unless($this->canSaveSection && ($this->section === 'pemeriksaan' || $this->tab === 'data'), 403);
+        $this->resetValidation('deletion');
+        $this->reset('pendingDeletion');
+
+        $selection = validator(['records' => $this->selectedRecords], [
+            'records' => ['required', 'array', 'list', 'max:100'],
+            'records.*' => ['required', 'string', $this->section === 'resep' ? 'max:40' : 'max:19', 'distinct'],
+        ]);
+
+        if ($selection->fails()) {
+            $this->addError('deletion', 'Pilih 1 sampai 100 catatan yang valid untuk dihapus.');
+
+            return;
+        }
+
+        $this->pendingDeletion = $selection->validated()['records'];
+        $this->modal('cppt-delete-records')->show();
+    }
+
+    public function cancelDeletion(): void
+    {
+        $this->reset('pendingDeletion');
+        $this->resetValidation('deletion');
+    }
+
+    public function deleteSelected(DeleteCpptRecords $deletion): void
+    {
+        abort_unless($this->canSaveSection && ($this->section === 'pemeriksaan' || $this->tab === 'data') && $this->pendingDeletion !== [], 403);
+        $this->resetValidation('deletion');
+
+        try {
+            $deletion->handle($this->scopedVisit(), $this->section, auth()->user()->khanza_staff_code, $this->pendingDeletion);
+        } catch (QueryException) {
+            $this->addError('deletion', 'Penghapusan gagal. Muat ulang daftar dan coba lagi.');
+
+            return;
+        }
+
+        $count = count($this->pendingDeletion);
+        if ($this->editingExamination !== null && in_array($this->editingExamination['date'].'|'.$this->editingExamination['time'], $this->pendingDeletion, true)) {
+            $this->startNew();
+        }
+        $this->reset(['selectedRecords', 'pendingDeletion']);
+        $this->resetPage('cpptPage');
+        unset($this->examinations, $this->catalogRecords);
+        $this->modal('cppt-delete-records')->close();
+        Flux::toast(heading: 'Data dihapus', text: $count.' catatan CPPT terpilih sudah dihapus.', variant: 'danger');
+    }
+
+    #[Computed]
+    public function canSaveSection(): bool
+    {
+        return Gate::allows('write-khanza-cppt') && match ($this->section) {
+            'pemeriksaan' => true,
+            'diagnosa', 'resep' => auth()->user()->khanza_doctor_code !== null,
+            default => false,
+        };
+    }
+
+    #[Computed]
+    public function fields(): array
+    {
+        return [
+            'sections' => self::SECTIONS,
+            'notes' => self::NOTES,
+            'vitals' => self::VITALS,
+            'consciousness' => self::CONSCIOUSNESS,
+        ];
+    }
+
+    private function scopedVisit(): Builder
+    {
+        $doctorCode = auth()->user()->khanza_doctor_code;
+
+        return DB::connection('khanza')->table('reg_periksa as visits')
+            ->where('visits.no_rawat', $this->visitNumber)
+            ->where('visits.status_lanjut', 'Ralan')
+            ->when($doctorCode !== null, fn (Builder $query) => $query->where('visits.kd_dokter', $doctorCode));
+    }
+
+    #[Computed]
+    public function visit(): object
+    {
+        $query = $this->scopedVisit()
+            ->leftJoin('pasien as patients', 'patients.no_rkm_medis', '=', 'visits.no_rkm_medis')
+            ->select('visits.no_rkm_medis', 'visits.stts', 'visits.kd_poli', 'patients.nm_pasien');
+
+        if ($this->section === 'bridging') {
+            $query->leftJoin('poliklinik as clinics', 'clinics.kd_poli', '=', 'visits.kd_poli')
+                ->addSelect('visits.tgl_registrasi', 'patients.tgl_lahir', 'patients.no_peserta', 'patients.jk', 'clinics.nm_poli');
+        }
+
+        $visit = $query->first();
+
+        abort_if($visit === null, 404);
+
+        return $visit;
+    }
+
+    public function updatedExamDate(): void
+    {
+        if ($this->section === 'resep') {
+            $this->prescriptionNumber = null;
+            $this->resetValidation(['examDate', 'prescriptionNumber']);
+        }
+    }
+
+    public function openBridgingForm(PcareClient $pcare): void
+    {
+        abort_unless($this->section === 'bridging', 404);
+        $number = trim((string) $this->visit->no_peserta);
+        $this->reset(['bridgingParticipant', 'bridgingParticipantNotice']);
+        if (! preg_match('/^[0-9]{13}$/D', $number)) {
+            $this->bridgingParticipantNotice = 'No. Peserta pasien belum tersedia atau bukan 13 digit.';
+        } else {
+            try {
+                $this->bridgingParticipant = $pcare->bridgingParticipant($number);
+                if ($this->bridgingParticipant === null) {
+                    $this->bridgingParticipantNotice = 'Data peserta yang cocok tidak ditemukan di PCare.';
+                }
+            } catch (Throwable) {
+                $this->bridgingParticipantNotice = 'Data peserta belum dapat diperiksa. Tutup modal dan buka kembali untuk mencoba lagi.';
+            }
+        }
+        $this->bridgingFormOpen = true;
+        $this->referralDate = $this->examDate;
+        $this->modal('cppt-bridging-data')->show();
+    }
+
+    public function closeBridgingForm(): void
+    {
+        $this->bridgingFormOpen = false;
+        $this->reset(['bridgingParticipant', 'bridgingParticipantNotice', 'referralSpecialists',
+            'referralSpecialist', 'referralSubspecialists', 'referralSubspecialist',
+            'referralFacilities', 'referralFacility', 'referralProvider', 'referralProviders', 'referralDate',
+            'specialReferralCode', 'specialReferralProviders', 'specialReferralProvider',
+            'bloodDisorderCode', 'bloodDisorderSubspecialist', 'bloodDisorderProviders', 'bloodDisorderProvider']);
+        $this->resetValidation(['referralReference', 'referralFacility', 'referralProvider', 'referralDate', 'specialReferralProvider', 'bloodDisorderProvider']);
+        $this->resetValidation('pcareSave');
+    }
+
+    #[Computed]
+    public function canSavePcareBridging(): bool
+    {
+        return auth()->user()?->khanza_admin || Gate::allows('write-khanza-cppt');
+    }
+
+    public function savePcareBridging(array $input, bool $withVisit, ?string $referral, string $tacc, string $reason, SavePcareBridging $writer): void
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen, 404);
+        abort_unless($this->canSavePcareBridging, 403);
+        $this->resetValidation('pcareSave');
+        $visit = $this->visit;
+        if ($visit->stts === 'Batal') {
+            $this->addError('pcareSave', 'Registrasi yang dibatalkan tidak dapat dikirim ke PCare.');
+
+            return;
+        }
+        $card = (string) ($this->bridgingParticipant['card'] ?? '');
+        if ($card === '' || $card !== trim((string) $visit->no_peserta)) {
+            $this->addError('pcareSave', 'Nomor kartu belum terverifikasi atau sudah berubah. Buka ulang Data Bridging.');
+
+            return;
+        }
+        if ($withVisit && ! in_array($tacc, ['', '-1', '1', '2', '3', '4'], true)) {
+            $this->addError('pcareSave', 'Pilihan TACC tidak valid.');
+
+            return;
+        }
+        $prefill = $this->bridgingPrefill;
+        $subspecialist = $referral === 'subspesialis' ? $this->referralSubspecialist : null;
+        $kind = null;
+        if ($referral === 'khusus' && isset(self::SPECIAL_REFERRAL_CODES[$this->specialReferralCode])) {
+            $kind = ['code' => $this->specialReferralCode, 'name' => self::SPECIAL_REFERRAL_CODES[$this->specialReferralCode]];
+        } elseif ($referral === 'thalassemia-hemofilia' && isset(self::BLOOD_DISORDER_CODES[$this->bloodDisorderCode])) {
+            $kind = ['code' => $this->bloodDisorderCode, 'name' => self::BLOOD_DISORDER_CODES[$this->bloodDisorderCode]];
+            if (isset(self::BLOOD_DISORDER_SUBSPECIALISTS[$this->bloodDisorderSubspecialist])) {
+                $subspecialist = ['code' => $this->bloodDisorderSubspecialist, 'name' => self::BLOOD_DISORDER_SUBSPECIALISTS[$this->bloodDisorderSubspecialist]];
+            }
+        }
+        $result = $writer->submit($input, [
+            'identity' => ['no_rawat' => $this->visitNumber, 'no_rkm_medis' => $visit->no_rkm_medis, 'nm_pasien' => $visit->nm_pasien],
+            'card' => $card,
+            'provider' => (string) ($this->bridgingParticipant['provider'] ?? ''),
+            'poliCode' => $prefill['poli']->kd_poli_pcare ?? '',
+            'poliName' => $prefill['poli']->nm_poli_pcare ?? '',
+            'complaint' => $prefill['fullComplaint'],
+            'referralDate' => $this->referralDate,
+            'kind' => $kind,
+            'subspecialist' => $subspecialist,
+            'facility' => $this->referralFacility,
+            'destination' => match ($referral) {
+                'subspesialis' => $this->referralProvider, 'khusus' => $this->specialReferralProvider,
+                'thalassemia-hemofilia' => $this->bloodDisorderProvider, default => null,
+            },
+        ], $withVisit, $referral, $tacc === '' ? -1 : (int) $tacc, $reason);
+        unset($this->bridgingHistory, $this->bridgingOverview);
+        $this->resetPage('bridgingPage');
+        $this->modal('cppt-bridging-data')->close();
+        $this->closeBridgingForm();
+        Flux::toast(heading: $result, variant: 'success');
+    }
+
+    public function loadReferralSpecialists(PcareClient $pcare): void
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen, 404);
+        $this->resetValidation('referralReference');
+        try {
+            $this->referralSpecialists = $pcare->specialistReferences();
+        } catch (Throwable) {
+            $this->addError('referralReference', 'Referensi spesialis belum dapat diambil dari PCare.');
+        }
+    }
+
+    public function chooseReferralSpecialist(int $index, PcareClient $pcare): void
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen && isset($this->referralSpecialists[$index]), 404);
+        $this->resetValidation('referralReference');
+        $this->referralSpecialist = $this->referralSpecialists[$index];
+        $this->referralSubspecialists = null;
+        try {
+            $this->referralSubspecialists = $pcare->subspecialistReferences($this->referralSpecialist['code']);
+        } catch (Throwable) {
+            $this->addError('referralReference', 'Referensi subspesialis belum dapat diambil dari PCare. Pilih ulang spesialis untuk mencoba lagi.');
+        }
+    }
+
+    public function chooseReferralSubspecialist(int $index): void
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen && isset($this->referralSubspecialists[$index]), 404);
+        if ($this->referralSubspecialist !== $this->referralSubspecialists[$index]) {
+            $this->reset(['referralProvider', 'referralProviders']);
+        }
+        $this->referralSubspecialist = $this->referralSubspecialists[$index];
+        $this->modal('cppt-referral-picker')->close();
+    }
+
+    public function loadReferralFacilities(PcareClient $pcare): void
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen, 404);
+        $this->resetValidation('referralFacility');
+        try {
+            $this->referralFacilities = $pcare->facilityReferences();
+        } catch (Throwable) {
+            $this->addError('referralFacility', 'Referensi sarana belum dapat diambil dari PCare.');
+        }
+    }
+
+    public function chooseReferralFacility(int $index): void
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen && isset($this->referralFacilities[$index]), 404);
+        if ($this->referralFacility !== $this->referralFacilities[$index]) {
+            $this->reset(['referralProvider', 'referralProviders']);
+        }
+        $this->referralFacility = $this->referralFacilities[$index];
+        $this->modal('cppt-referral-facility')->close();
+    }
+
+    public function updatedReferralDate(): void
+    {
+        $this->reset(['referralProvider', 'referralProviders', 'specialReferralProviders', 'specialReferralProvider',
+            'bloodDisorderProviders', 'bloodDisorderProvider']);
+        $this->resetValidation(['referralDate', 'referralProvider', 'specialReferralProvider', 'bloodDisorderProvider']);
+    }
+
+    public function loadReferralProviders(PcareClient $pcare): void
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen, 404);
+        $this->resetValidation(['referralProvider', 'referralDate']);
+        $this->referralProviders = null;
+        if ($this->referralSubspecialist === null || $this->referralFacility === null) {
+            $this->addError('referralProvider', 'Pilih subspesialis dan sarana di form rujukan terlebih dahulu.');
+
+            return;
+        }
+        $this->validate(['referralDate' => ['required', 'date_format:Y-m-d']], [
+            'referralDate.required' => 'Isi tanggal estimasi rujuk.',
+            'referralDate.date_format' => 'Tanggal estimasi rujuk tidak valid.',
+        ]);
+        try {
+            $this->referralProviders = $pcare->referralProviderReferences(
+                $this->referralSubspecialist['code'],
+                $this->referralFacility['code'],
+                (new DateTimeImmutable($this->referralDate))->format('d-m-Y'),
+            );
+        } catch (Throwable) {
+            $this->addError('referralProvider', 'PPK rujukan belum dapat diambil dari PCare.');
+        }
+    }
+
+    public function chooseReferralProvider(int $index): void
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen && isset($this->referralProviders[$index]), 404);
+        $this->referralProvider = $this->referralProviders[$index];
+        $this->modal('cppt-referral-provider')->close();
+    }
+
+    #[Computed]
+    public function specialReferralOptions(): array
+    {
+        return self::SPECIAL_REFERRAL_CODES;
+    }
+
+    #[Computed]
+    public function bloodDisorderOptions(): array
+    {
+        return self::BLOOD_DISORDER_CODES;
+    }
+
+    #[Computed]
+    public function bloodDisorderSubspecialistOptions(): array
+    {
+        return self::BLOOD_DISORDER_SUBSPECIALISTS;
+    }
+
+    public function updatedBloodDisorderCode(): void
+    {
+        $this->updatedBloodDisorderSubspecialist();
+    }
+
+    public function updatedBloodDisorderSubspecialist(): void
+    {
+        $this->reset(['bloodDisorderProviders', 'bloodDisorderProvider']);
+        $this->resetValidation('bloodDisorderProvider');
+    }
+
+    public function updatedSpecialReferralCode(): void
+    {
+        $this->reset(['specialReferralProviders', 'specialReferralProvider']);
+        $this->resetValidation('specialReferralProvider');
+    }
+
+    public function loadSpecialReferralProviders(PcareClient $pcare, bool $bloodDisorder = false): void
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen, 404);
+        $error = $bloodDisorder ? 'bloodDisorderProvider' : 'specialReferralProvider';
+        $results = $bloodDisorder ? 'bloodDisorderProviders' : 'specialReferralProviders';
+        $this->resetValidation([$error, 'referralDate']);
+        $this->{$results} = null;
+        $code = $bloodDisorder ? $this->bloodDisorderCode : $this->specialReferralCode;
+        $options = $bloodDisorder ? self::BLOOD_DISORDER_CODES : self::SPECIAL_REFERRAL_CODES;
+        if (! isset($options[$code])) {
+            $this->addError($error, 'Pilih kode khusus terlebih dahulu.');
+
+            return;
+        }
+        if ($bloodDisorder && ! isset(self::BLOOD_DISORDER_SUBSPECIALISTS[$this->bloodDisorderSubspecialist])) {
+            $this->addError($error, 'Pilih subspesialis terlebih dahulu.');
+
+            return;
+        }
+        $card = $this->bridgingParticipant['card'] ?? '';
+        if (! preg_match('/^[0-9]{13}$/D', $card)) {
+            $this->addError($error, 'Nomor kartu peserta belum terverifikasi di PCare.');
+
+            return;
+        }
+        $this->validate(['referralDate' => ['required', 'date_format:Y-m-d']], [
+            'referralDate.required' => 'Isi tanggal estimasi rujuk.',
+            'referralDate.date_format' => 'Tanggal estimasi rujuk tidak valid.',
+        ]);
+        try {
+            $date = (new DateTimeImmutable($this->referralDate))->format('d-m-Y');
+            $this->{$results} = $bloodDisorder
+                ? $pcare->bloodDisorderReferralProviderReferences($code, $this->bloodDisorderSubspecialist, $card, $date)
+                : $pcare->specialReferralProviderReferences($code, $card, $date);
+        } catch (Throwable) {
+            $this->addError($error, 'PPK rujukan khusus belum dapat diambil dari PCare.');
+        }
+    }
+
+    public function chooseSpecialReferralProvider(int $index, bool $bloodDisorder = false): void
+    {
+        $providers = $bloodDisorder ? $this->bloodDisorderProviders : $this->specialReferralProviders;
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen && isset($providers[$index]), 404);
+        $provider = $providers[$index];
+        $selection = $bloodDisorder ? 'bloodDisorderProvider' : 'specialReferralProvider';
+        $this->{$selection} = ['code' => $provider['code'], 'name' => $provider['name']];
+        $this->modal($bloodDisorder ? 'cppt-referral-blood-disorder' : 'cppt-referral-special')->close();
+    }
+
+    #[Computed]
+    public function bridgingPrefill(): array
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen, 404);
+        $db = DB::connection('khanza');
+        $poli = $db->table('maping_poliklinik_pcare')->where('kd_poli_rs', $this->visit->kd_poli)
+            ->first(['kd_poli_pcare', 'nm_poli_pcare']);
+        $exam = $db->table('pemeriksaan_ralan')->where('no_rawat', $this->visitNumber)
+            ->orderByDesc('tgl_perawatan')->orderByDesc('jam_rawat')
+            ->first(['keluhan', 'pemeriksaan', 'rtl', 'kesadaran', 'nip', 'tensi', 'tinggi', 'lingkar_perut',
+                'berat', 'respirasi', 'nadi', 'suhu_tubuh']);
+        $medic = filled($exam->nip ?? null)
+            ? $db->table('maping_dokter_pcare')->where('kd_dokter', $exam->nip)->first(['kd_dokter_pcare', 'nm_dokter_pcare'])
+            : null;
+        preg_match('/^\s*(\d+)\s*\/\s*(\d+)\s*(?:mmHg)?\s*$/iD', (string) ($exam->tensi ?? ''), $pressure);
+        $awareness = trim((string) ($exam->kesadaran ?? ''));
+        $diagnoses = $this->outpatientDiagnoses()->orderBy('diagnosis.kd_penyakit')->limit(3)
+            ->get(['diagnosis.kd_penyakit', 'master.nm_penyakit']);
+
+        return [
+            'poli' => $poli,
+            'complaint' => Str::limit(Str::squish((string) ($exam->keluhan ?? '')), 90),
+            'fullComplaint' => trim((string) ($exam->keluhan ?? '')),
+            'anamnesis' => $exam->pemeriksaan ?? '',
+            'vitals' => [
+                'TB' => $exam->tinggi ?? '', 'LP' => $exam->lingkar_perut ?? '', 'BB' => $exam->berat ?? '',
+                'Sistole' => $pressure[1] ?? '', 'Diastole' => $pressure[2] ?? '',
+                'Respiratory Rate' => $exam->respirasi ?? '', 'Heart Rate' => $exam->nadi ?? '', 'Suhu' => $exam->suhu_tubuh ?? '',
+            ],
+            'visitFields' => [
+                'Kesadaran' => [match ($awareness) {
+                    'Compos Mentis' => '01', 'Somnolence' => '02', 'Sopor' => '03', 'Coma' => '04', default => '',
+                }, $awareness],
+                'Terapi Obat' => [null, $exam->rtl ?? ''],
+                'Terapi Non Obat' => [null, 'Tidak Ada'],
+                'BMHP' => [null, 'Tidak Ada'],
+                'Alergi Makanan' => ['00', 'Tidak Ada'],
+                'Alergi Udara' => ['00', 'Tidak Ada'],
+                'Alergi Obat' => ['00', 'Tidak Ada'],
+                'Tenaga Medis' => [$medic->kd_dokter_pcare ?? '', $medic->nm_dokter_pcare ?? ''],
+                'Diagnosa 1' => [$diagnoses[0]->kd_penyakit ?? '', $diagnoses[0]->nm_penyakit ?? ''],
+                'Diagnosa 2' => [$diagnoses[1]->kd_penyakit ?? '', $diagnoses[1]->nm_penyakit ?? ''],
+                'Diagnosa 3' => [$diagnoses[2]->kd_penyakit ?? '', $diagnoses[2]->nm_penyakit ?? ''],
+                'Status Pulang' => ['3', 'Berobat Jalan'],
+                'Prognosa' => ['01', 'Sanam (Sembuh)'],
+            ],
+        ];
+    }
+
+    public function filterBridgingHistory(): void
+    {
+        abort_unless($this->section === 'bridging', 404);
+        $endRules = ['nullable', 'date_format:Y-m-d'];
+        if (filled($this->bridgingStartDate)) {
+            $endRules[] = 'after_or_equal:bridgingStartDate';
+        }
+        $this->bridgingPeriod = $this->validate([
+            'bridgingStartDate' => ['nullable', 'date_format:Y-m-d'],
+            'bridgingEndDate' => $endRules,
+        ], [
+            'bridgingEndDate.after_or_equal' => 'Tanggal akhir harus sama dengan atau setelah tanggal awal.',
+        ], ['bridgingStartDate' => 'tanggal awal', 'bridgingEndDate' => 'tanggal akhir']);
+        $this->reset('selectedBridgingRecord');
+        $this->resetPage('bridgingPage');
+        unset($this->bridgingHistory, $this->bridgingOverview);
+    }
+
+    #[Computed]
+    public function bridgingHistory(): ?Paginator
+    {
+        abort_unless($this->section === 'bridging', 404);
+        $rm = $this->visit->no_rkm_medis;
+        $db = DB::connection('khanza');
+        $history = null;
+        $start = $this->bridgingPeriod['bridgingStartDate'] ?? null;
+        $end = $this->bridgingPeriod['bridgingEndDate'] ?? null;
+        foreach (self::PCARE_HISTORY as $type => [$table, $label]) {
+            $query = $db->table($table)->where('no_rkm_medis', $rm)
+                ->when($start, fn (Builder $query) => $query->where('tglDaftar', '>=', $start))
+                ->when($end, fn (Builder $query) => $query->where('tglDaftar', '<=', $end))
+                ->select('no_rawat', 'noKunjungan', 'tglDaftar', 'nmPoli')
+                ->selectRaw('? as record_type, ? as type_label', [$type, $label]);
+            $history = $history === null ? $query : $history->unionAll($query);
+        }
+
+        try {
+            return $db->query()->fromSub($history, 'pcare_history')
+                ->orderByDesc('tglDaftar')->orderByDesc('no_rawat')->orderBy('record_type')
+                ->simplePaginate(20, ['*'], 'bridgingPage');
+        } catch (QueryException) {
+            return null;
+        }
+    }
+
+    public function selectBridgingRecord(string $type, string $visitNumber): void
+    {
+        abort_unless($this->section === 'bridging' && isset(self::PCARE_HISTORY[$type]) && mb_strlen($visitNumber) <= 17, 404);
+        $this->selectedBridgingRecord = ['type' => $type, 'visit' => $visitNumber];
+        unset($this->bridgingOverview);
+    }
+
+    #[Computed]
+    public function bridgingOverview(): ?object
+    {
+        abort_unless($this->section === 'bridging', 404);
+        if ($this->selectedBridgingRecord === null) {
+            return null;
+        }
+        [$table, $label] = self::PCARE_HISTORY[$this->selectedBridgingRecord['type']];
+        try {
+            $record = DB::connection('khanza')->table($table)->where('no_rkm_medis', $this->visit->no_rkm_medis)
+                ->where('no_rawat', $this->selectedBridgingRecord['visit'])->first();
+        } catch (QueryException) {
+            return null;
+        }
+        if ($record !== null) {
+            $record->type_label = $label;
+        }
+
+        return $record;
+    }
+
+    public function generatePrescriptionNumber(CpptCatalog $catalog): void
+    {
+        abort_unless($this->section === 'resep', 404);
+        $this->prescriptionNumber = null;
+        $this->resetValidation('prescriptionNumber');
+        $this->validateOnly('examDate', [
+            'examDate' => ['required', 'date_format:Y-m-d'],
+        ], attributes: ['examDate' => 'Tanggal']);
+
+        try {
+            $this->prescriptionNumber = $catalog->nextPrescriptionNumber($this->examDate);
+
+            if ($this->prescriptionNumber === null) {
+                $this->addError('prescriptionNumber', 'Urutan No. Resep pada tanggal ini sudah mencapai 9999.');
+            }
+        } catch (QueryException) {
+            $this->addError('prescriptionNumber', 'No. Resep sementara tidak dapat diambil dari Khanza.');
+        }
+    }
+
+    #[Computed]
+    public function prescriptionStock(): array
+    {
+        try {
+            return app(CpptCatalog::class)->stock((string) $this->visit->kd_poli);
+        } catch (QueryException) {
+            return ['depot' => null, 'items' => []];
+        }
+    }
+
+    #[Computed]
+    public function examinations(): Paginator
+    {
+        $this->visit;
+
+        return DB::connection('khanza')->table('pemeriksaan_ralan as exam')
+            ->leftJoin('pegawai as staff', 'staff.nik', '=', 'exam.nip')
+            ->where('exam.no_rawat', $this->visitNumber)
+            ->orderByDesc('exam.tgl_perawatan')
+            ->orderByDesc('exam.jam_rawat')
+            ->select('exam.*', 'staff.nama as staff_name')
+            ->simplePaginate(10, pageName: 'cpptPage');
+    }
+
+    #[Computed]
+    public function catalogRecords(): Collection
+    {
+        $this->visit;
+        $db = DB::connection('khanza');
+
+        if ($this->section === 'diagnosa') {
+            return $this->outpatientDiagnoses()
+                ->get(['diagnosis.prioritas', 'diagnosis.kd_penyakit', 'master.nm_penyakit', 'diagnosis.status_penyakit']);
+        }
+
+        abort_unless($this->section === 'resep', 404);
+
+        return $db->table('resep_obat as prescription')
+            ->leftJoin('resep_dokter as item', 'item.no_resep', '=', 'prescription.no_resep')
+            ->leftJoin('databarang as medicine', 'medicine.kode_brng', '=', 'item.kode_brng')
+            ->where('prescription.no_rawat', $this->visitNumber)
+            ->where('prescription.status', 'ralan')
+            ->orderByDesc('prescription.tgl_peresepan')
+            ->orderByDesc('prescription.jam_peresepan')
+            ->orderBy('item.kode_brng')
+            ->get([
+                'prescription.no_resep', 'prescription.tgl_peresepan', 'prescription.jam_peresepan', 'prescription.kd_dokter',
+                'prescription.tgl_perawatan', 'prescription.tgl_penyerahan',
+                'item.kode_brng', 'medicine.nama_brng', 'item.jml', 'item.aturan_pakai',
+            ]);
+    }
+
+    private function outpatientDiagnoses(): Builder
+    {
+        return DB::connection('khanza')->table('diagnosa_pasien as diagnosis')
+            ->leftJoin('penyakit as master', 'master.kd_penyakit', '=', 'diagnosis.kd_penyakit')
+            ->where('diagnosis.no_rawat', $this->visitNumber)->where('diagnosis.status', 'Ralan')
+            ->orderBy('diagnosis.prioritas');
+    }
+
+    public function saveCatalog(array $items, WriteCpptCatalog $writer): void
+    {
+        Gate::authorize('write-khanza-cppt');
+        abort_unless($this->canSaveSection && $this->tab === 'input' && in_array($this->section, ['diagnosa', 'resep'], true), 403);
+        $this->resetValidation('catalog');
+        $prescription = $this->section === 'resep';
+        $rules = [
+            'items' => ['required', 'array', 'list', 'min:1', 'max:100'],
+            'items.*' => ['array:code,quantity,directions'],
+            'items.*.code' => ['required', 'string', 'max:15', 'distinct'],
+        ];
+
+        if ($prescription) {
+            $rules += [
+                'items.*.quantity' => ['required', 'numeric', 'gt:0'],
+                'items.*.directions' => ['required', 'string', 'max:150'],
+                'date' => ['required', 'date_format:Y-m-d'],
+                'time' => ['required', 'regex:/\A(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?\z/'],
+            ];
+
+            foreach ($items as &$item) {
+                if (is_array($item) && is_string($item['directions'] ?? null)) {
+                    $item['directions'] = trim($item['directions']);
+                }
+            }
+            unset($item);
+        }
+
+        $validator = validator(['items' => $items, 'date' => $this->examDate, 'time' => $this->examTime], $rules, [
+            'items.required' => 'Pilih setidaknya satu item.',
+            'items.*.directions.required' => 'Isi Aturan Pakai untuk setiap obat terpilih.',
+            'items.*.directions.max' => 'Aturan Pakai maksimal 150 karakter.',
+            'items.*.quantity.gt' => 'Qty harus lebih dari nol.',
+        ]);
+
+        if ($validator->fails()) {
+            $this->addError('catalog', $validator->errors()->first());
+
+            return;
+        }
+
+        try {
+            if ($prescription) {
+                if ($this->prescriptionNumber === null || ! str_starts_with($this->prescriptionNumber, str_replace('-', '', $this->examDate))) {
+                    $this->generatePrescriptionNumber(app(CpptCatalog::class));
+                }
+
+                if ($this->prescriptionNumber === null) {
+                    return;
+                }
+
+                $writer->savePrescription($this->scopedVisit(), $this->prescriptionNumber, $this->examDate, $this->examTime, $items);
+                $this->prescriptionNumber = null;
+            } else {
+                $writer->saveDiagnoses($this->scopedVisit(), $items);
+            }
+        } catch (UniqueConstraintViolationException) {
+            $this->addError('catalog', $prescription ? 'No. Resep sudah dipakai. Generate nomor baru.' : 'Diagnosa sudah tercatat di Khanza.');
+
+            return;
+        } catch (QueryException) {
+            $this->addError('catalog', 'Data belum dapat disimpan ke Khanza.');
+
+            return;
+        }
+
+        unset($this->catalogRecords);
+        $this->tab = 'data';
+        $this->dispatch('cppt-catalog-saved');
+        Flux::toast(heading: $prescription ? 'Resep tersimpan' : 'Diagnosa tersimpan',
+            text: 'Data untuk No. Rawat '.$this->visitNumber.' sudah tercatat di Khanza.',
+            variant: 'success');
+    }
+
+    public function editExamination(string $date, string $time): void
+    {
+        Gate::authorize('write-khanza-cppt');
+        abort_unless($this->section === 'pemeriksaan', 403);
+        $this->visit;
+
+        validator(['date' => $date, 'time' => $time], [
+            'date' => ['required', 'date_format:Y-m-d'],
+            'time' => ['required', 'date_format:H:i:s'],
+        ])->validate();
+
+        $exam = $this->ownedExamination($date, $time)->first();
+        abort_if($exam === null, 404);
+
+        $this->resetValidation();
+        $this->editingExamination = ['date' => $exam->tgl_perawatan, 'time' => $exam->jam_rawat];
+        $this->examDate = $exam->tgl_perawatan;
+        $this->examTime = $exam->jam_rawat;
+        $this->clockRunning = false;
+        $this->notes = array_intersect_key((array) $exam, self::NOTES);
+        $this->vitals = array_intersect_key((array) $exam, self::VITALS);
+        $this->consciousness = (string) $exam->kesadaran;
+        $this->allergy = (string) $exam->alergi;
+        $this->dispatch('cppt-examination-picked');
+    }
+
+    private function ownedExamination(string $date, string $time): Builder
+    {
+        return DB::connection('khanza')->table('pemeriksaan_ralan')
+            ->where('no_rawat', $this->visitNumber)
+            ->where('nip', auth()->user()->khanza_staff_code)
+            ->where('tgl_perawatan', $date)
+            ->where('jam_rawat', $time);
+    }
+
+    public function saveExamination(): void
+    {
+        abort_if($this->editingExamination !== null, 403);
+        $this->persistExamination();
+    }
+
+    public function updateExamination(): void
+    {
+        abort_if($this->editingExamination === null, 403);
+        $this->persistExamination();
+    }
+
+    private function persistExamination(): void
+    {
+        abort_unless($this->section === 'pemeriksaan', 403);
+        $user = auth()->user();
+        $original = $this->editingExamination;
+        $adminEntry = $user->khanza_admin && $original === null;
+        if (! $adminEntry) {
+            Gate::authorize('write-khanza-cppt');
+        } elseif ($this->selectedExaminerCode === null) {
+            throw ValidationException::withMessages(['examination' => 'Pilih dokter pemeriksa terlebih dahulu.']);
+        }
+
+        $this->resetValidation('examination');
+        $rules = [
+            'examDate' => ['required', 'date_format:Y-m-d'],
+            'examTime' => ['required', 'regex:/\A(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?\z/'],
+            'notes' => ['array:'.implode(',', array_keys(self::NOTES))],
+            'vitals' => ['array:'.implode(',', array_keys(self::VITALS))],
+            'consciousness' => ['required', Rule::in(self::CONSCIOUSNESS)],
+            'allergy' => ['nullable', 'string', 'max:80'],
+        ];
+        $attributes = [];
+
+        foreach (self::NOTES as $key => $label) {
+            $rules['notes.'.$key] = ['nullable', 'string', 'max:2000'];
+            $attributes['notes.'.$key] = $label;
+        }
+
+        foreach (self::VITALS as $key => [$label, $limit]) {
+            $rules['vitals.'.$key] = ['nullable', 'string', 'max:'.$limit];
+            $attributes['vitals.'.$key] = $label;
+        }
+
+        $data = $this->validate($rules, attributes: $attributes + [
+            'examDate' => 'Tanggal pemeriksaan',
+            'examTime' => 'Jam pemeriksaan',
+            'consciousness' => 'Kesadaran',
+            'allergy' => 'Alergi',
+        ]);
+        $notes = $data['notes'] ?? [];
+        $vitals = $data['vitals'] ?? [];
+
+        if (! collect([...$notes, ...$vitals, $data['allergy']])->contains(fn ($value) => filled($value))) {
+            throw ValidationException::withMessages(['examination' => 'Isi setidaknya satu catatan, tanda vital, atau keterangan alergi.']);
+        }
+
+        $staffCode = $adminEntry ? $this->selectedExaminerCode : $user->khanza_staff_code;
+        $khanza = DB::connection('khanza');
+
+        try {
+            $khanza->transaction(function () use ($khanza, $data, $notes, $vitals, $staffCode, $original, $adminEntry): void {
+                $visit = $this->scopedVisit()->lockForUpdate()->first(['visits.stts', 'visits.status_bayar']);
+                abort_if($visit === null, 404);
+
+                if ($visit->stts === 'Batal' || ! $khanza->table('pegawai')->where('nik', $staffCode)->exists()) {
+                    throw ValidationException::withMessages(['examination' => 'Kunjungan dibatalkan atau identitas pemeriksa sudah tidak tersedia di Khanza.']);
+                }
+                if ($adminEntry && $khanza->table('dokter')->where('kd_dokter', $staffCode)->where('status', '1')->lockForUpdate()->first(['kd_dokter']) === null) {
+                    throw ValidationException::withMessages(['examination' => 'Dokter pemeriksa sudah tidak aktif. Pilih dokter lain.']);
+                }
+
+                $fields = array_fill_keys([...array_keys(self::NOTES), ...array_keys(self::VITALS)], '');
+
+                $values = array_replace($fields, array_map(
+                    fn ($value) => trim((string) $value),
+                    $notes + $vitals,
+                ), [
+                    'no_rawat' => $this->visitNumber,
+                    'tgl_perawatan' => $data['examDate'],
+                    'jam_rawat' => strlen($data['examTime']) === 5 ? $data['examTime'].':00' : $data['examTime'],
+                    'kesadaran' => $data['consciousness'],
+                    'alergi' => trim((string) $data['allergy']),
+                    'nip' => $staffCode,
+                ]);
+
+                if ($original === null) {
+                    $khanza->table('pemeriksaan_ralan')->insert($values);
+
+                    return;
+                }
+
+                if ($visit->status_bayar !== 'Belum Bayar' || $khanza->table('billing')->where('no_rawat', $this->visitNumber)->lockForUpdate()->first(['no_rawat'])) {
+                    throw ValidationException::withMessages(['examination' => 'Kunjungan sudah memiliki pembayaran atau billing.']);
+                }
+
+                $exam = $this->ownedExamination($original['date'], $original['time']);
+                if ((clone $exam)->lockForUpdate()->first(['nip']) === null) {
+                    throw ValidationException::withMessages(['examination' => 'Catatan yang diedit sudah tidak tersedia.']);
+                }
+
+                $exam->update($values);
+            }, attempts: 3);
+        } catch (UniqueConstraintViolationException) {
+            $this->addError('examination', 'Sudah ada pemeriksaan pada tanggal dan jam tersebut. Periksa daftar di bawah atau pilih waktu lain.');
+
+            return;
+        } catch (QueryException) {
+            $this->addError('examination', 'Pemeriksaan belum dapat disimpan ke Khanza.');
+
+            return;
+        }
+
+        if ($adminEntry) {
+            Log::notice('Pemeriksaan CPPT dicatat oleh admin.', [
+                'admin_id' => $user->id,
+                'kd_dokter' => $staffCode,
+                'no_rawat' => $this->visitNumber,
+                'tgl_perawatan' => $data['examDate'],
+                'jam_rawat' => $data['examTime'],
+            ]);
+        }
+        $this->reset(['notes', 'vitals', 'consciousness', 'allergy', 'editingExamination']);
+        $this->resetPage('cpptPage');
+        unset($this->examinations);
+        Flux::toast(
+            heading: $original === null ? 'Pemeriksaan tersimpan' : 'Pemeriksaan diperbarui',
+            text: 'Catatan CPPT sudah tercatat di Khanza.',
+            variant: 'success',
+        );
+    }
+};

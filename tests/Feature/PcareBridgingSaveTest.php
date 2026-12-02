@@ -1,0 +1,197 @@
+<?php
+
+use App\Actions\BpjsResponseDecoder;
+use App\Actions\SavePcareBridging;
+use App\Models\User;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
+
+beforeEach(function () {
+    foreach ([
+        'pcare_url' => 'https://pcare.example.test/pcare-rest', 'consumer_id' => '1234',
+        'secret_key' => 'test-secret', 'username' => 'test-user', 'password' => 'test-password',
+        'application_code' => '095', 'pcare_user_key' => 'test-key',
+    ] as $name => $value) {
+        DB::table('bridging_settings')->insert(['name' => $name, 'encrypted_value' => Crypt::encryptString($value), 'updated_at' => now()]);
+    }
+    $common = ['tglDaftar', 'no_rkm_medis', 'nm_pasien', 'noKartu', 'kdPoli', 'nmPoli', 'keluhan',
+        'sistole', 'diastole', 'beratBadan', 'tinggiBadan', 'respRate', 'heartRate', 'suhu'];
+    $visit = ['noKunjungan', 'kdSadar', 'nmSadar', 'lingkarPerut', 'kdStatusPulang', 'nmStatusPulang', 'tglPulang',
+        'kdDokter', 'nmDokter', 'kdDiag1', 'nmDiag1', 'kdDiag2', 'nmDiag2', 'kdDiag3', 'nmDiag3', 'anamnesa',
+        'KdAlergiMakanan', 'NmAlergiMakanan', 'KdAlergiUdara', 'NmAlergiUdara', 'KdAlergiObat', 'NmAlergiObat',
+        'KdPrognosa', 'NmPrognosa', 'terapi', 'bmhp'];
+    $referral = ['tglEstRujuk', 'kdPPK', 'kdSubSpesialis', 'nmSubSpesialis', 'kdTACC', 'nmTACC', 'alasanTACC'];
+    foreach ([
+        'pcare_pendaftaran' => ['kdProviderPeserta', 'kunjSakit', 'lingkar_perut', 'rujukBalik', 'kdTkp', 'noUrut', 'status'],
+        'pcare_kunjungan_umum' => [...$visit, 'status', 'terapi_non_obat'],
+        'pcare_rujuk_subspesialis' => [...$visit, ...$referral, 'terapi_non_obat', 'nmPPK', 'kdSarana', 'nmSarana', 'jadwalFaskes'],
+        'pcare_rujuk_khusus' => [...$visit, ...$referral, 'terapiObat', 'terapiNonObat', 'kdKhusus', 'nmKhusus', 'catatan', 'NmPPKRujukanKhusus'],
+    ] as $table => $columns) {
+        Schema::connection('khanza')->create($table, function (Blueprint $table) use ($common, $columns): void {
+            $table->string('no_rawat')->primary();
+            foreach ([...$common, ...$columns] as $column) {
+                $table->string($column)->nullable();
+            }
+        });
+    }
+});
+
+function bridgingWriteContext(): array
+{
+    return [
+        'identity' => ['no_rawat' => '2026/11/28/000001', 'no_rkm_medis' => '000001', 'nm_pasien' => 'Pasien Uji'],
+        'card' => '0000000000001', 'provider' => '0114A026', 'poliCode' => '001', 'poliName' => 'Umum',
+        'complaint' => 'Keluhan uji', 'referralDate' => '2026-11-29',
+        'destination' => ['code' => '0114R050', 'name' => 'PPK Uji'],
+        'subspecialist' => ['code' => '8', 'name' => 'Hematologi'],
+        'facility' => ['code' => '9', 'name' => 'Sarana Uji'],
+        'kind' => ['code' => 'THA', 'name' => 'Thalasemia'],
+    ];
+}
+
+function bridgingWriteInput(): array
+{
+    return [
+        'tglDaftar' => '2026-11-28', 'tglPulang' => '2026-11-28', 'kunjSakit' => 'true', 'kdTkp' => '10',
+        'kode-tenaga-medis' => '73229', 'tenaga-medis' => 'Dokter Uji', 'kode-kesadaran' => '01', 'kesadaran' => 'Compos Mentis',
+        'kode-diagnosa-1' => 'D56.1', 'diagnosa-1' => 'Diagnosa Uji', 'kode-alergi-makanan' => '00', 'alergi-makanan' => 'Tidak Ada',
+        'kode-alergi-udara' => '00', 'alergi-udara' => 'Tidak Ada', 'kode-alergi-obat' => '00', 'alergi-obat' => 'Tidak Ada',
+        'kode-prognosa' => '01', 'prognosa' => 'Sanam (Sembuh)', 'suhu' => '36,4', 'lp' => '60',
+        'catatan' => 'Catatan rujukan uji',
+    ];
+}
+
+function pcareCreated(string $field, string $number): mixed
+{
+    return Http::response(['metaData' => ['code' => 201], 'response' => ['field' => $field, 'message' => $number]], 201);
+}
+
+test('PCare records registration only and later resumes with one visit POST', function () {
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://pcare.example.test/pcare-rest/pendaftaran' => pcareCreated('noUrut', 'A03'),
+        'https://pcare.example.test/pcare-rest/kunjungan' => pcareCreated('noKunjungan', 'K-01'),
+    ]);
+    $writer = app(SavePcareBridging::class);
+
+    $writer->submit(bridgingWriteInput(), bridgingWriteContext(), false, null, -1, '');
+    $this->assertDatabaseHas('pcare_pendaftaran', ['noUrut' => 'A03', 'status' => 'Terkirim', 'lingkar_perut' => '60'], 'khanza');
+    $this->assertDatabaseCount('pcare_kunjungan_umum', 0, 'khanza');
+    Http::assertSentCount(1);
+
+    $writer->submit(bridgingWriteInput(), bridgingWriteContext(), true, null, -1, '');
+    $writer->submit(bridgingWriteInput(), bridgingWriteContext(), true, null, -1, '');
+    Http::assertSentCount(2);
+    Http::assertSent(function (Request $request): bool {
+        $payload = json_decode($request->body(), true);
+
+        return $request->url() === 'https://pcare.example.test/pcare-rest/kunjungan'
+            && $request->method() === 'POST' && $request->hasHeader('Content-Type', 'text/plain')
+            && $request->hasHeader('user_key', 'test-key') && $payload['tglDaftar'] === '28-11-2026'
+            && array_key_exists('rujukLanjut', $payload) && $payload['rujukLanjut'] === null;
+    });
+    $this->assertDatabaseHas('pcare_kunjungan_umum', ['noKunjungan' => 'K-01', 'kdStatusPulang' => '3'], 'khanza');
+});
+
+test('PCare stores referrals only in their selected Khanza table', function (string $type, string $table, ?string $code, ?string $subspecialist) {
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://pcare.example.test/pcare-rest/pendaftaran' => pcareCreated('noUrut', 'A04'),
+        'https://pcare.example.test/pcare-rest/kunjungan' => pcareCreated('noKunjungan', 'K-02'),
+    ]);
+    $context = bridgingWriteContext();
+    $context['kind']['code'] = $code;
+    $context['subspecialist'] = $subspecialist === null ? null : $context['subspecialist'];
+
+    app(SavePcareBridging::class)->submit(bridgingWriteInput(), $context, true, $type, 3, 'ignored');
+    Http::assertSentCount(2);
+    Http::assertSent(function (Request $request) use ($code, $subspecialist): bool {
+        $expected = $code === null
+            ? ['kdppk' => '0114R050', 'tglEstRujuk' => '29-11-2026', 'subSpesialis' => ['kdSubSpesialis1' => '8', 'kdSarana' => '9'], 'khusus' => null]
+            : ['kdppk' => '0114R050', 'tglEstRujuk' => '29-11-2026', 'subSpesialis' => null, 'khusus' => ['kdKhusus' => $code, 'kdSubSpesialis' => $subspecialist, 'catatan' => 'Catatan rujukan uji']];
+
+        $payload = json_decode($request->body(), true);
+
+        return $request->url() === 'https://pcare.example.test/pcare-rest/kunjungan'
+            && $payload['rujukLanjut'] === $expected && $payload['kdStatusPulang'] === '4'
+            && $payload['alasanTacc'] === 'D56.1 - Diagnosa Uji';
+    });
+    $this->assertDatabaseCount('pcare_kunjungan_umum', 0, 'khanza');
+    $this->assertDatabaseHas($table, ['noKunjungan' => 'K-02', 'kdPPK' => '0114R050', 'kdSubSpesialis' => $subspecialist], 'khanza');
+})->with([
+    ['subspesialis', 'pcare_rujuk_subspesialis', null, '8'],
+    ['khusus', 'pcare_rujuk_khusus', 'HDL', null],
+    ['thalassemia-hemofilia', 'pcare_rujuk_khusus', 'THA', '8'],
+]);
+
+test('duplicate PCare registration is recovered only from a matching remote entry', function () {
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://pcare.example.test/pcare-rest/pendaftaran' => Http::response(['metaData' => ['code' => 409]], 409),
+        'https://pcare.example.test/pcare-rest/pendaftaran/tglDaftar/28-11-2026/0/100' => Http::response(['metaData' => ['code' => 200], 'response' => 'fixture']),
+        'https://pcare.example.test/pcare-rest/kunjungan' => pcareCreated('noKunjungan', 'K-03'),
+    ]);
+    $this->mock(BpjsResponseDecoder::class)->shouldReceive('decode')->once()->andReturn(['list' => [[
+        'noUrut' => 'B3', 'tgldaftar' => '28-11-2026', 'peserta' => ['noKartu' => '0000000000001'], 'poli' => ['kdPoli' => '001'],
+    ]]]);
+
+    app(SavePcareBridging::class)->submit(bridgingWriteInput(), bridgingWriteContext(), true, null, -1, '');
+    $this->assertDatabaseHas('pcare_pendaftaran', ['noUrut' => 'B3'], 'khanza');
+    $this->assertDatabaseHas('pcare_kunjungan_umum', ['noKunjungan' => 'K-03'], 'khanza');
+    Http::assertSentCount(3);
+});
+
+test('an uncertain remote result blocks repeated POST and leaves registration intact', function () {
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://pcare.example.test/pcare-rest/pendaftaran' => pcareCreated('noUrut', 'A05'),
+        'https://pcare.example.test/pcare-rest/kunjungan' => Http::response([], 503),
+    ]);
+    $writer = app(SavePcareBridging::class);
+    $save = fn () => $writer->submit(bridgingWriteInput(), bridgingWriteContext(), true, null, -1, '');
+
+    expect($save)->toThrow(ValidationException::class, 'Kunjungan belum dapat dipastikan')
+        ->and($save)->toThrow(ValidationException::class, 'hasil sebelumnya belum pasti');
+    Http::assertSentCount(2);
+    $this->assertDatabaseHas('pcare_pendaftaran', ['noUrut' => 'A05'], 'khanza');
+    $this->assertDatabaseCount('pcare_kunjungan_umum', 0, 'khanza');
+    $log = DB::table('bridging_logs')->where('operation', 'CPPT kunjungan')->first();
+    expect($log->outcome)->toBe('uncertain')
+        ->and($log->http_status)->toBe(503)
+        ->and($log->url)->toBe('https://pcare.example.test/pcare-rest/kunjungan')
+        ->and(json_decode($log->payload, true)['noKartu'])->toBe('[disamarkan]')
+        ->and(json_decode($log->headers, true)['Content-Type'])->toBe('text/plain')
+        ->and(json_decode($log->headers, true)['X-authorization'])->toBe('[disamarkan]');
+});
+
+test('PCare rejection allows a corrected visit retry without repeating registration', function () {
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://pcare.example.test/pcare-rest/pendaftaran' => pcareCreated('noUrut', 'A06'),
+        'https://pcare.example.test/pcare-rest/kunjungan' => Http::sequence()
+            ->push(['metaData' => ['code' => 422]], 422)
+            ->push(['metaData' => ['code' => 201], 'response' => [['field' => 'noKunjungan', 'message' => 'K-06']]], 201),
+    ]);
+    $writer = app(SavePcareBridging::class);
+    $save = fn () => $writer->submit(bridgingWriteInput(), bridgingWriteContext(), true, null, -1, '');
+
+    expect($save)->toThrow(ValidationException::class, 'Kunjungan ditolak PCare (kode 422)');
+    $this->assertDatabaseHas('pcare_pendaftaran', ['noUrut' => 'A06'], 'khanza');
+    expect($save())->toBe('Kunjungan PCare tersimpan.');
+    $this->assertDatabaseHas('pcare_kunjungan_umum', ['noKunjungan' => 'K-06'], 'khanza');
+    Http::assertSentCount(3);
+    $logs = DB::table('bridging_logs')->where('operation', 'CPPT kunjungan')->get()->keyBy('outcome');
+    expect($logs->keys()->all())->toContain('success', 'rejected')
+        ->and(json_decode($logs['success']->response, true)['response'])->toBe(['field' => 'noKunjungan', 'message' => '[disamarkan]'])
+        ->and(json_decode($logs['rejected']->response, true)['metaData']['code'])->toBe(422);
+    $this->actingAs(User::factory()->create(['khanza_admin' => true]))
+        ->get(route('menu.show', 'log-bridging'))->assertOk()
+        ->assertSee('https://pcare.example.test/pcare-rest/kunjungan')
+        ->assertSee('Respons')->assertSee('noKunjungan')->assertSee('[disamarkan]')
+        ->assertDontSee('test-password')->assertDontSee('0000000000001')->assertDontSee('K-06');
+});

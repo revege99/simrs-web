@@ -1,0 +1,189 @@
+<?php
+
+use App\Actions\BpjsResponseDecoder;
+use App\Actions\PcareClient;
+use App\Models\User;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Livewire\Livewire;
+
+beforeEach(function () {
+    $settings = [
+        'pcare_url' => 'https://pcare.example.test/rest/',
+        'consumer_id' => '1234', 'secret_key' => 'fixture-secret',
+        'username' => 'fixture-user', 'password' => 'fixture-password',
+        'application_code' => '095', 'pcare_user_key' => 'fixture-key',
+    ];
+    foreach ($settings as $name => $value) {
+        DB::table('bridging_settings')->insert(['name' => $name, 'encrypted_value' => Crypt::encryptString($value), 'updated_at' => now()]);
+    }
+    Http::preventStrayRequests();
+});
+
+test('the PCare doctor menu requests the doctor list with signed PCare headers', function () {
+    $this->actingAs(User::factory()->create(['khanza_admin' => true]));
+    $this->freezeTime();
+    $timestamp = (string) now()->timestamp;
+    $this->mock(BpjsResponseDecoder::class)->shouldReceive('decode')
+        ->once()->with('encrypted-list-fixture', '1234fixture-secret'.$timestamp)
+        ->andReturn(['list' => [['kdDokter' => '0007', 'nmDokter' => 'Dokter PCare Uji']]]);
+    Http::fake(['https://pcare.example.test/pcare-rest/dokter/0/500' => Http::response([
+        'metaData' => ['code' => 200], 'response' => 'encrypted-list-fixture',
+    ])]);
+
+    $this->get(route('menu.show', 'referensi-dokter-pcare'))->assertOk()->assertSee('Referensi Dokter PCare');
+    Http::assertNothingSent();
+    Livewire::test('menu.pcare-doctors')->call('loadDoctors')->assertHasNoErrors()
+        ->assertSee('0007')->assertSee('Dokter PCare Uji');
+    Http::assertSent(fn (Request $request): bool => $request->method() === 'GET'
+        && $request->url() === 'https://pcare.example.test/pcare-rest/dokter/0/500'
+        && $request->hasHeader('X-cons-id', '1234')
+        && $request->hasHeader('X-signature', base64_encode(hash_hmac('sha256', '1234&'.$timestamp, 'fixture-secret', true)))
+        && $request->hasHeader('X-authorization', 'Basic '.base64_encode('fixture-user:fixture-password:095'))
+        && $request->hasHeader('user_key', 'fixture-key'));
+});
+
+test('subspecialist references use the specialist selected from PCare', function () {
+    $this->actingAs(User::factory()->create())->get(route('menu.show', 'referensi-subspesialis-pcare'))->assertForbidden();
+    $this->actingAs(User::factory()->create(['khanza_admin' => true]));
+    $this->get(route('menu.show', 'referensi-subspesialis-pcare'))->assertOk()->assertSee('pcare-logo.png')
+        ->assertSee('Referensi Subspesialis PCare');
+    $this->freezeTime();
+    $key = '1234fixture-secret'.now()->timestamp;
+    $decoder = $this->mock(BpjsResponseDecoder::class);
+    $decoder->shouldReceive('decode')->once()->with('specialists', $key)
+        ->andReturn(['list' => [['kdSpesialis' => 'ANA', 'nmSpesialis' => 'Anak']]]);
+    $decoder->shouldReceive('decode')->once()->with('subspecialists', $key)
+        ->andReturn(['list' => [['kdSubSpesialis' => '027', 'nmSubSpesialis' => 'Anak Alergi Imunologi']]]);
+    Http::fake([
+        'https://pcare.example.test/pcare-rest/spesialis' => Http::response(['metaData' => ['code' => 200], 'response' => 'specialists']),
+        'https://pcare.example.test/pcare-rest/spesialis/ANA/subspesialis' => Http::response(['metaData' => ['code' => 200], 'response' => 'subspecialists']),
+    ]);
+
+    Livewire::test('menu.pcare-subspecialists')
+        ->call('loadSubspecialists')->assertHasErrors('pcare')
+        ->call('openSpecialists')->assertSet('showSpecialists', true)->assertSee('Anak')
+        ->call('selectSpecialist', 0)->assertSet('showSpecialists', false)
+        ->assertSet('specialist', ['code' => 'ANA', 'name' => 'Anak'])
+        ->call('loadSubspecialists')->assertHasNoErrors()->assertSee('Anak Alergi Imunologi');
+
+    Http::assertSentCount(2);
+    Http::assertSent(fn (Request $request): bool => $request->method() === 'GET'
+        && $request->url() === 'https://pcare.example.test/pcare-rest/spesialis/ANA/subspesialis'
+        && $request->hasHeader('user_key', 'fixture-key'));
+});
+
+test('PCare retrieves referral facilities and providers from the configured base URL', function () {
+    $this->freezeTime();
+    $key = '1234fixture-secret'.now()->timestamp;
+    $decoder = $this->mock(BpjsResponseDecoder::class);
+    $decoder->shouldReceive('decode')->once()->with('facilities', $key)
+        ->andReturn(['list' => [['kdSarana' => '9', 'nmSarana' => 'Sarana Uji']]]);
+    $decoder->shouldReceive('decode')->once()->with('providers', $key)
+        ->andReturn(['list' => [['kdppk' => '0114R049', 'nmppk' => 'PPK Uji', 'kelas' => 'D', 'nmkc' => 'Cabang Uji', 'jadwal' => 'Senin 08:00–12:00']]]);
+    Http::fake([
+        'https://pcare.example.test/pcare-rest/spesialis/sarana' => Http::response(['metaData' => ['code' => 200], 'response' => 'facilities']),
+        'https://pcare.example.test/pcare-rest/spesialis/rujuk/subspesialis/3/sarana/9/tglEstRujuk/28-11-2026' => Http::response(['metaData' => ['code' => 200], 'response' => 'providers']),
+    ]);
+
+    $pcare = app(PcareClient::class);
+    expect($pcare->facilityReferences())->toBe([['code' => '9', 'name' => 'Sarana Uji']])
+        ->and($pcare->referralProviderReferences('3', '9', '28-11-2026'))
+        ->toBe([['code' => '0114R049', 'name' => 'PPK Uji', 'class' => 'D', 'branch' => 'Cabang Uji', 'schedule' => 'Senin 08:00–12:00']]);
+    Http::assertSentCount(2);
+});
+
+test('PCare special referral sends the selected code card and estimated date', function () {
+    $this->freezeTime();
+    $key = '1234fixture-secret'.now()->timestamp;
+    $decoder = $this->mock(BpjsResponseDecoder::class);
+    $decoder->shouldReceive('decode')->once()->with('providers', $key)
+        ->andReturn(['list' => [['kdppk' => '0114R050', 'nmppk' => 'PPK Khusus Uji', 'kelas' => 'B', 'nmkc' => 'Cabang Uji', 'jadwal' => 'Selasa 08:00']]]);
+    $decoder->shouldReceive('decode')->once()->with('blood-providers', $key)
+        ->andReturn(['list' => [['kdppk' => '0114R051', 'nmppk' => 'PPK Hemofilia Uji']]]);
+    $url = 'https://pcare.example.test/pcare-rest/spesialis/rujuk/khusus/IGD/noKartu/0000000000001/tglEstRujuk/29-11-2026';
+    $bloodUrl = 'https://pcare.example.test/pcare-rest/spesialis/rujuk/khusus/HEM/subspesialis/30/noKartu/0000000000001/tglEstRujuk/29-11-2026';
+    Http::fake([
+        $url => Http::response(['metaData' => ['code' => 200], 'response' => 'providers']),
+        $bloodUrl => Http::response(['metaData' => ['code' => 200], 'response' => 'blood-providers']),
+    ]);
+
+    $pcare = app(PcareClient::class);
+    expect($pcare->specialReferralProviderReferences('IGD', '0000000000001', '29-11-2026'))
+        ->toBe([['code' => '0114R050', 'name' => 'PPK Khusus Uji', 'class' => 'B', 'branch' => 'Cabang Uji', 'schedule' => 'Selasa 08:00']]);
+    Http::assertSent(fn (Request $request): bool => $request->method() === 'GET' && $request->url() === $url
+        && $request->hasHeader('Content-Type', 'application/json; charset=utf-8'));
+    expect($pcare->bloodDisorderReferralProviderReferences('HEM', '30', '0000000000001', '29-11-2026'))
+        ->toBe([['code' => '0114R051', 'name' => 'PPK Hemofilia Uji', 'class' => '', 'branch' => '', 'schedule' => '']]);
+    Http::assertSent(fn (Request $request): bool => $request->method() === 'GET' && $request->url() === $bloodUrl
+        && $request->hasHeader('Content-Type', 'application/json; charset=utf-8'));
+});
+
+test('anjungan opens in a new tab, signs a card lookup and decrypts compressed participant data', function () {
+    $user = User::factory()->create(['khanza_admin' => true]);
+    $this->actingAs($user);
+    $this->get(route('dashboard'))->assertSee(route('kiosk.index'))->assertSee('target="_blank"', escape: false);
+
+    $compressed = 'N4IgdghgthIFwgAoFMDOyBOAXCACAqgFYCWIANCBANZbEBm8WGArshWAPYDSE2z8IAAzCRo4QEYQAXyA';
+    Http::fake(function (Request $request) use ($compressed) {
+        $timestamp = $request->header('X-timestamp')[0];
+        $key = hash('sha256', '1234fixture-secret'.$timestamp, true);
+        $cipher = openssl_encrypt($compressed, 'aes-256-cbc', $key, OPENSSL_RAW_DATA, substr($key, 0, 16));
+
+        return Http::response(['metaData' => ['code' => 200], 'response' => base64_encode($cipher)]);
+    });
+
+    $page = Livewire::test('menu.anjungan')->set('number', '0000000000001')->call('lookup')
+        ->assertHasNoErrors()->assertSet('result.outcome', 'success')->assertSee('Peserta Uji');
+    Http::assertSent(function (Request $request): bool {
+        $timestamp = $request->header('X-timestamp')[0];
+
+        return $request->method() === 'GET'
+            && $request->url() === 'https://pcare.example.test/rest/peserta/0000000000001'
+            && $request->body() === ''
+            && $request->hasHeader('X-cons-id', '1234')
+            && $request->hasHeader('X-signature', base64_encode(hash_hmac('sha256', '1234&'.$timestamp, 'fixture-secret', true)))
+            && $request->hasHeader('X-authorization', 'Basic '.base64_encode('fixture-user:fixture-password:095'))
+            && $request->hasHeader('user_key', 'fixture-key');
+    });
+
+    $log = DB::table('bridging_logs')->where('reference', $page->get('result')['reference'])->first();
+    expect($log->user_id)->toBe($user->id)
+        ->and($log->url)->toBe('https://pcare.example.test/rest/peserta/{nomor}')
+        ->and($log->payload)->toBeNull()
+        ->and($log->headers)->not->toContain('fixture', '0000000000001', '1234');
+    $this->get(route('menu.show', 'log-bridging'))->assertOk()->assertSee($log->reference)->assertDontSee('Peserta Uji');
+});
+
+test('NIK lookup uses its own endpoint and logs failure without leaking upstream messages', function () {
+    $this->actingAs(User::factory()->create(['khanza_admin' => true]));
+    Http::fake(['https://pcare.example.test/*' => Http::response(['metaData' => ['code' => 404, 'message' => 'upstream-sensitive']], 404)]);
+
+    Livewire::test('menu.anjungan')->set('type', 'nik')->set('number', '123')
+        ->call('lookup')->assertHasErrors('number')
+        ->set('number', '0000000000000001')->call('lookup')->assertSet('result.outcome', 'http_error');
+
+    Http::assertSentCount(1);
+    Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/peserta/nik/0000000000000001'));
+    $this->assertDatabaseHas('bridging_logs', ['http_status' => 404, 'bpjs_code' => 404, 'outcome' => 'http_error']);
+    $this->get(route('menu.show', 'log-bridging'))->assertSee('Siapkan untuk Postman')->assertDontSee('upstream-sensitive');
+    $entry = DB::table('bridging_logs')->first();
+    $this->freezeTime();
+    $timestamp = (string) now()->timestamp;
+    $signature = base64_encode(hash_hmac('sha256', '1234&'.$timestamp, 'fixture-secret', true));
+    $authorization = base64_encode('fixture-user:fixture-password:095');
+    Livewire::test('menu.bridging-log')
+        ->call('postmanRequest', $entry->id, '123')->assertReturned(['error' => 'Masukkan NIK 16 digit.'])
+        ->call('postmanRequest', $entry->id, '0000000000000001')->assertReturned([
+            'command' => "curl --request GET --url 'https://pcare.example.test/rest/peserta/nik/0000000000000001' "
+                ."--header 'X-cons-id: 1234' --header 'X-timestamp: $timestamp' --header 'X-signature: $signature' "
+                ."--header 'X-authorization: Basic $authorization' --header 'user_key: fixture-key' "
+                ."--header 'Accept: application/json' --header 'Content-Type: application/json'",
+        ]);
+    Http::assertSentCount(1);
+    $this->assertDatabaseCount('bridging_logs', 1);
+    $this->actingAs(User::factory()->create())->get(route('menu.show', 'log-bridging'))->assertForbidden();
+    Livewire::test('menu.bridging-log')->assertForbidden();
+});

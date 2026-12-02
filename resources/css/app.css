@@ -1,0 +1,196 @@
+@import 'tailwindcss';
+@import '../../vendor/livewire/flux/dist/flux.css';
+
+@source '../views';
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../vendor/livewire/flux-pro/stubs/**/*.blade.php';
+@source '../../vendor/livewire/flux/stubs/**/*.blade.php';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@font-face {
+    font-family: 'Inter';
+    src: url('../fonts/InterVariable.woff2') format('woff2');
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+}
+
+@theme {
+    --font-sans: 'Inter', sans-serif;
+    --text-section-title: 12px;
+    --text-section-title--line-height: 16px;
+    --text-compact-table: 11px;
+    --text-compact-table--line-height: 16px;
+    --color-workspace: #f4f7fb;
+    --color-workspace-line: #cdd8e5;
+    --color-workspace-ink: #213650;
+    --color-workspace-secondary: #405673;
+    --color-workspace-heading: #172d47;
+    --color-workspace-table-head: #eaf0f6;
+    --color-workspace-stripe: #f4f7fb;
+    --color-workspace-active: #00736d;
+    --color-workspace-active-hover: #005f5a;
+
+    --color-zinc-50: #fafafa;
+    --color-zinc-100: #f5f5f5;
+    --color-zinc-200: #e5e5e5;
+    --color-zinc-300: #d4d4d4;
+    --color-zinc-400: #a3a3a3;
+    --color-zinc-500: #737373;
+    --color-zinc-600: #525252;
+    --color-zinc-700: #404040;
+    --color-zinc-800: #262626;
+    --color-zinc-900: #171717;
+    --color-zinc-950: #0a0a0a;
+
+    --color-accent: var(--color-workspace-active);
+    --color-accent-content: var(--color-workspace-active);
+    --color-accent-foreground: var(--color-white);
+}
+
+@utility compact-table {
+    & [data-flux-column] {
+        @apply bg-workspace-table-head px-3 py-[9px] text-section-title font-semibold text-workspace-heading dark:bg-zinc-800 dark:text-zinc-100;
+    }
+
+    & [data-flux-cell] {
+        @apply h-[41px] px-3 py-[5px] text-compact-table font-normal text-workspace-ink dark:text-zinc-200;
+    }
+
+    & :is([data-flux-column], [data-flux-cell]) {
+        @apply border-workspace-line first:ps-3 last:pe-3 dark:border-zinc-700;
+    }
+}
+
+@utility striped-table {
+    & [data-flux-row]:nth-child(even) {
+        @apply bg-workspace-stripe dark:bg-zinc-800/40;
+
+        & > [data-flux-cell][class~="last:sticky"]:last-child {
+            @apply bg-workspace-stripe dark:bg-[#1d1d1d];
+        }
+    }
+}
+
+@utility workspace-active {
+    @apply bg-workspace-active text-white dark:bg-teal-900 dark:text-teal-50;
+}
+
+@utility visit-list-panel {
+    @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-workspace-line bg-white dark:border-zinc-700 dark:bg-zinc-900;
+}
+
+@utility visit-list-toolbar {
+    @apply flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-workspace-line bg-workspace-stripe/60 px-[15px] py-2.5 dark:border-zinc-700 dark:bg-zinc-900;
+}
+
+@utility visit-table-container {
+    @apply min-h-0 flex-1;
+
+    & > ui-table-scroll-area {
+        @apply min-h-0 flex-1 overscroll-contain;
+        scrollbar-width: thin;
+        scrollbar-color: #d7dfec transparent;
+        @variant dark {
+            scrollbar-color: #52525b transparent;
+        }
+    }
+}
+
+@layer theme {
+    .dark {
+        --color-accent: var(--color-white);
+        --color-accent-content: var(--color-white);
+        --color-accent-foreground: var(--color-neutral-800);
+    }
+}
+
+@layer base {
+
+    *,
+    ::after,
+    ::before,
+    ::backdrop,
+    ::file-selector-button {
+        border-color: var(--color-gray-200, currentColor);
+    }
+}
+
+[data-flux-field]:not(ui-radio, ui-checkbox) {
+    @apply grid gap-2;
+}
+
+[data-flux-label] {
+    @apply  !mb-0 !leading-tight;
+}
+
+input:focus[data-flux-control],
+textarea:focus[data-flux-control],
+select:focus[data-flux-control] {
+    @apply outline-hidden ring-2 ring-accent ring-offset-2 ring-offset-accent-foreground;
+}
+
+.compact-form [data-flux-field] {
+    @apply gap-[5px];
+}
+
+.compact-form [data-flux-label] {
+    @apply text-[11px]/[14px] font-[550] text-workspace-secondary dark:text-zinc-200;
+}
+
+.compact-form :is(input, select)[data-flux-control] {
+    @apply h-[30px] min-w-0 rounded-[5px] border-workspace-line px-2 py-1 text-xs font-normal text-workspace-ink shadow-none dark:border-zinc-600 dark:text-zinc-100;
+}
+
+.compact-form select[data-flux-control] {
+    @apply pe-7;
+}
+
+.compact-form textarea[data-flux-control] {
+    @apply min-h-12 rounded-[5px] border-workspace-line px-2 py-1.5 text-xs font-normal text-workspace-ink shadow-none dark:border-zinc-600 dark:text-zinc-100;
+}
+
+.cppt-bridging-form :is(input, select)[data-flux-control] {
+    @apply h-7 text-compact-table;
+}
+
+.cppt-bridging-form textarea[data-flux-control] {
+    @apply min-h-11 text-compact-table;
+}
+
+.compact-form :is(input, select, textarea)[data-flux-control]:focus {
+    @apply border-teal-600 ring-teal-600/40 ring-offset-0 dark:border-teal-500 dark:ring-teal-500/50;
+}
+
+.app-toast > div {
+    @apply rounded-lg border-s-4 shadow-md;
+}
+
+.app-toast[data-variant="success"] > div {
+    @apply border-s-emerald-500;
+}
+
+.app-toast[data-variant="info"] > div {
+    @apply border-s-blue-500;
+}
+
+.app-toast[data-variant="danger"] > div {
+    @apply border-s-rose-500;
+}
+
+.app-toast[data-variant="warning"] > div {
+    @apply border-s-amber-500;
+}
+
+.app-toast .text-sm {
+    @apply text-xs;
+}
+
+.app-toast slot[name="heading"] {
+    @apply font-semibold;
+}
+
+/* \[:where(&)\]:size-4 {
+    @apply size-4;
+} */

@@ -1,0 +1,189 @@
+<?php
+
+use App\Actions\KioskPatients;
+use App\Actions\PcareClient;
+use App\Models\User;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
+use Livewire\Livewire;
+
+beforeEach(function (): void {
+    $this->travelTo(now('Asia/Jakarta')->setDate(2026, 11, 26)->setTime(9, 0));
+    $schema = Schema::connection('khanza');
+    $tables = [
+        'pasien' => ['no_rkm_medis', 'no_ktp', 'no_peserta', 'tgl_lahir', 'nm_pasien', 'alamat', 'kd_kel', 'kd_kec', 'kd_kab', 'keluarga', 'tgl_daftar'],
+        'setting' => ['nama_instansi'],
+        'dokter' => ['kd_dokter', 'nm_dokter', 'status'],
+        'poliklinik' => ['kd_poli', 'nm_poli', 'status', 'registrasi', 'registrasilama'],
+        'maping_poliklinik_pcare' => ['kd_poli_rs', 'kd_poli_pcare'],
+        'maping_dokter_kode' => ['kd_dokter', 'kode_prefix'],
+        'jadwal' => ['kd_poli', 'kd_dokter', 'hari_kerja', 'jam_mulai', 'jam_selesai'],
+        'penjab' => ['kd_pj', 'png_jawab', 'status'],
+        'kamar_inap' => ['no_rawat', 'stts_pulang'],
+        'kelurahan' => ['kd_kel', 'nm_kel'], 'kecamatan' => ['kd_kec', 'nm_kec'], 'kabupaten' => ['kd_kab', 'nm_kab'],
+        'reg_periksa' => ['no_rawat', 'no_reg', 'tgl_registrasi', 'jam_reg', 'kd_dokter', 'no_rkm_medis', 'kd_poli', 'p_jawab',
+            'almt_pj', 'hubunganpj', 'biaya_reg', 'stts_daftar', 'kd_pj', 'umurdaftar', 'sttsumur', 'status_poli', 'stts', 'status_lanjut', 'status_bayar'],
+    ];
+    foreach ($tables as $table => $columns) {
+        $schema->create($table, function (Blueprint $table) use ($columns): void {
+            foreach ($columns as $column) {
+                $table->string($column)->nullable();
+            }
+        });
+    }
+    $schema->create('registrasi_prolanis', function (Blueprint $table): void {
+        $table->string('no_rawat')->primary();
+        $table->string('peserta_prolanis')->nullable();
+        $table->string('peserta_prb')->nullable();
+    });
+    $migration = require glob(database_path('migrations/*create_kiosk_online_registrations_table.php'))[0];
+    DB::usingConnection('khanza', function () use ($migration): void {
+        Schema::clearResolvedInstance('db.schema');
+        $migration->up();
+        $configuration = require glob(database_path('migrations/*create_kiosk_configurations_table.php'))[0];
+        $configuration->up();
+        Schema::clearResolvedInstance('db.schema');
+    });
+
+    $db = DB::connection('khanza');
+    $db->table('pasien')->insert(['no_rkm_medis' => '000001', 'no_ktp' => '1111111111111111', 'no_peserta' => '0000000000001',
+        'tgl_lahir' => '1980-01-01', 'nm_pasien' => 'Peserta Uji', 'tgl_daftar' => '2025-11-26', 'keluarga' => 'DIRI SENDIRI']);
+    $db->table('setting')->insert(['nama_instansi' => 'RS Uji Khanza']);
+    $db->table('dokter')->insert(['kd_dokter' => 'D01', 'nm_dokter' => 'Dokter Uji', 'status' => '1']);
+    $db->table('poliklinik')->insert(['kd_poli' => 'U01', 'nm_poli' => 'Poli Umum', 'status' => '1', 'registrasi' => '10', 'registrasilama' => '5']);
+    $db->table('maping_poliklinik_pcare')->insert(['kd_poli_rs' => 'U01', 'kd_poli_pcare' => '001']);
+    $db->table('maping_dokter_kode')->insert(['kd_dokter' => 'D01', 'kode_prefix' => 'SN']);
+    $db->table('jadwal')->insert(['kd_poli' => 'U01', 'kd_dokter' => 'D01', 'hari_kerja' => 'KAMIS', 'jam_mulai' => '08:00:00', 'jam_selesai' => '12:00:00']);
+    $db->table('penjab')->insert(['kd_pj' => 'BPJ', 'png_jawab' => 'BPJS', 'status' => '1']);
+
+    foreach (['pcare_url' => 'https://pcare.example.test/pcare-rest', 'consumer_id' => '1234', 'secret_key' => 'secret', 'username' => 'user',
+        'password' => 'password', 'application_code' => '095', 'pcare_user_key' => 'key'] as $name => $value) {
+        DB::table('bridging_settings')->insert(['name' => $name, 'encrypted_value' => Crypt::encryptString($value), 'updated_at' => now()]);
+    }
+    $this->partialMock(PcareClient::class)->shouldReceive('kioskParticipant')->with('noka', '0000000000001')->andReturn([
+        'nik' => '1111111111111111', 'noka' => '0000000000001', 'nama' => 'Peserta Uji', 'tanggal_lahir' => '1980-01-01',
+        'jenis_kelamin' => 'P', 'no_hp' => '', 'aktif' => true, 'fktp_kode' => 'P01', 'fktp_nama' => 'FKTP Uji',
+        'peserta_prolanis' => 'DM', 'peserta_prb' => null,
+    ]);
+    Http::preventStrayRequests();
+});
+
+afterEach(function (): void {
+    DB::purge('khanza');
+});
+
+function kioskLookupData(string $mode = 'online'): array
+{
+    return ['mode' => $mode, 'jenis' => 'noka', 'nomor' => '0000000000001'];
+}
+
+function kioskChoice(): array
+{
+    return ['kd_poli' => 'U01', 'kd_dokter' => 'D01', 'kd_pj' => 'BPJ'];
+}
+
+test('the standalone kiosk opens for guests and verifies a membership identifier without a birth date', function (): void {
+    $this->get(route('kiosk.index'))->assertOk()->assertSee('Kunjungan Online')->assertSee('RS Uji Khanza')->assertSee('No. Peserta')->assertDontSee('birth_date');
+    $this->postJson(route('kiosk.register'), kioskChoice())->assertUnprocessable();
+    $this->postJson(route('kiosk.lookup'), array_replace(kioskLookupData(), ['nomor' => '123']))->assertUnprocessable()
+        ->assertDontSee('Peserta Uji');
+    $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk()->assertJsonPath('participant.nama', 'Peserta Uji')
+        ->assertJsonPath('participant.jenis_kelamin', 'Perempuan')->assertJsonMissingPath('selection')
+        ->assertJsonPath('participant.fktp_kode', 'P01')->assertJsonMissingPath('participant.tanggal_lahir')->assertDontSee('1980-01-01')->assertDontSee('1111111111111111')->assertDontSee('0000000000001');
+});
+
+test('online registration posts once before saving the Khanza visit and reuses the receipt after reverification', function (): void {
+    Http::fake(['*' => Http::response(['metaData' => ['code' => 201, 'message' => 'CREATED']], 201)]);
+    $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk();
+    $this->postJson(route('kiosk.register'), kioskChoice())->assertOk()->assertJsonPath('no_antrean', 'SN-001');
+    $this->assertDatabaseHas('reg_periksa', ['no_rawat' => '2026/11/26/000001', 'stts' => 'Sudah'], 'khanza');
+    $this->assertDatabaseHas('registrasi_prolanis', ['no_rawat' => '2026/11/26/000001', 'peserta_prolanis' => 'DM'], 'khanza');
+    $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk();
+    $this->postJson(route('kiosk.register'), kioskChoice())->assertOk()->assertJsonPath('existing', true);
+    Http::assertSentCount(1);
+    Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/pcare-rest/pendaftaran')
+        && $request->hasHeader('Content-Type', 'text/plain')
+        && json_decode($request->body(), true)['kdPoli'] === '001'
+        && json_decode($request->body(), true)['kdProviderPeserta'] === 'P01');
+});
+
+test('an uncertain PCare outcome is held without a second POST or a local visit', function (): void {
+    Http::fake(['*' => Http::response('unknown remote outcome', 502)]);
+    $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk();
+    $this->postJson(route('kiosk.register'), kioskChoice())->assertUnprocessable();
+    $this->postJson(route('kiosk.register'), kioskChoice())->assertUnprocessable();
+    $this->assertDatabaseCount('reg_periksa', 0, 'khanza');
+    $this->assertDatabaseHas('kiosk_online_registrations', ['state' => 'uncertain', 'no_rawat' => null], 'khanza');
+    Http::assertSentCount(1);
+});
+
+test('a scheduled kiosk visit uses the local schedule without posting to PCare', function (): void {
+    Http::fake();
+    $this->postJson(route('kiosk.lookup'), kioskLookupData('scheduled'))->assertOk();
+    $this->postJson(route('kiosk.selection'))->assertOk()->assertJsonPath('polis.0.kd_poli', 'U01');
+    $this->postJson(route('kiosk.register'), kioskChoice())->assertOk();
+    $this->assertDatabaseHas('reg_periksa', ['no_rawat' => '2026/11/26/000001', 'stts' => 'Belum'], 'khanza');
+    Http::assertNothingSent();
+});
+
+test('a verified new patient gets a Khanza medical record and advances the existing counter', function (): void {
+    $db = DB::connection('khanza');
+    $schema = Schema::connection('khanza');
+    $db->table('pasien')->delete();
+    $schema->table('pasien', function (Blueprint $table): void {
+        foreach (['jk', 'tmp_lahir', 'nm_ibu', 'gol_darah', 'pekerjaan', 'stts_nikah', 'agama', 'no_tlp', 'umur', 'pnd',
+            'namakeluarga', 'kd_pj', 'kd_prop', 'pekerjaanpj', 'alamatpj', 'kelurahanpj', 'kecamatanpj', 'kabupatenpj',
+            'propinsipj', 'perusahaan_pasien', 'suku_bangsa', 'bahasa_pasien', 'cacat_fisik', 'email', 'nip'] as $column) {
+            $table->string($column)->nullable();
+        }
+    });
+    $schema->create('set_no_rkm_medis', fn (Blueprint $table) => $table->string('no_rkm_medis'));
+    $schema->create('propinsi', function (Blueprint $table): void {
+        $table->increments('kd_prop');
+        $table->string('nm_prop');
+    });
+    $db->table('set_no_rkm_medis')->insert(['no_rkm_medis' => '000-42']);
+    $db->table('propinsi')->insert(['kd_prop' => 1, 'nm_prop' => 'SUMATERA UTARA']);
+    $db->table('kabupaten')->insert(['kd_kab' => 1, 'nm_kab' => 'KABUPATEN UJI']);
+    $db->table('kecamatan')->insert(['kd_kec' => 1, 'nm_kec' => 'KECAMATAN UJI']);
+    $db->table('kelurahan')->insert(['kd_kel' => 1, 'nm_kel' => 'KELURAHAN UJI']);
+
+    $this->postJson(route('kiosk.lookup'), kioskLookupData('scheduled'))->assertOk()
+        ->assertJsonPath('participant.nama', 'Peserta Uji')->assertJsonPath('rm', null)->assertJsonPath('rm_notice', null);
+    Http::fake([
+        '*/provinces.json' => Http::response([['id' => '12', 'name' => 'SUMATERA UTARA']]),
+        '*/regencies/12.json' => Http::response([['id' => '1201', 'name' => 'KABUPATEN UJI']]),
+        '*/districts/1201.json' => Http::response([['id' => '1201010', 'name' => 'KECAMATAN UJI']]),
+        '*/villages/1201010.json' => Http::response([['id' => '1201010001', 'name' => 'KELURAHAN UJI']]),
+    ]);
+    $this->postJson(route('kiosk.patient.prepare'))->assertOk()->assertJsonPath('no_rkm_medis', '00-00-43');
+    $this->postJson(route('kiosk.regions'), ['level' => 'regencies', 'parent' => '12'])->assertOk()
+        ->assertJsonPath('options.0.id', '1201');
+    $fields = [
+        'no_rkm_medis' => '00-00-43', 'province_id' => '12', 'regency_id' => '1201', 'district_id' => '1201010',
+        'village_id' => '1201010001', 'alamat_detail' => 'Alamat Uji',
+    ];
+    $this->postJson(route('kiosk.patient.create'), array_replace($fields, ['village_id' => '1201010009']))->assertUnprocessable();
+    $this->postJson(route('kiosk.patient.create'), array_replace($fields, ['no_rkm_medis' => '000043']))->assertUnprocessable();
+    $this->postJson(route('kiosk.patient.create'), $fields)->assertOk()->assertJsonPath('rm', '00-00-43');
+    $this->assertDatabaseHas('pasien', ['no_rkm_medis' => '00-00-43', 'no_peserta' => '0000000000001', 'kd_prop' => 1, 'kd_kel' => 1], 'khanza');
+    $this->assertDatabaseHas('set_no_rkm_medis', ['no_rkm_medis' => '000043'], 'khanza');
+    Http::assertSentCount(4);
+});
+
+test('only Khanza admins can configure the medical record format and invalid digit groups are rejected', function (): void {
+    $url = route('menu.show', 'pengaturan-kios');
+    $this->get($url)->assertRedirect(route('login'));
+    $this->actingAs(User::factory()->create())->get($url)->assertForbidden();
+    $this->actingAs(User::factory()->create(['khanza_admin' => true]))->get($url)->assertOk()->assertSee('Pengaturan Kios');
+    Livewire::test('menu.kiosk-settings')->set('digits', 7)->call('save')->assertHasErrors('groups')
+        ->set('groups', '3-2-2')->set('separator', '.')->call('save')->assertHasNoErrors();
+    $this->assertDatabaseHas('kiosk_configurations', ['id' => 1, 'rm_digits' => 7, 'rm_groups' => '3-2-2', 'rm_separator' => '.'], 'khanza');
+    Schema::connection('khanza')->create('set_no_rkm_medis', fn (Blueprint $table) => $table->string('no_rkm_medis'));
+    DB::connection('khanza')->table('set_no_rkm_medis')->insert(['no_rkm_medis' => '000-42']);
+    expect(app(KioskPatients::class)->suggestedNumber())->toBe('000.00.43');
+});

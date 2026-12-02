@@ -1,0 +1,63 @@
+<?php
+
+namespace App\Actions;
+
+use App\Models\User;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+
+class KhanzaMenu
+{
+    public function visible(?User $user): array
+    {
+        return $user === null ? [] : once(fn (): array => $this->filter($user));
+    }
+
+    private function filter(User $user): array
+    {
+        $menus = config('simrs.additional_menus');
+        if (! $user->hasVerifiedEmail()) {
+            return [];
+        }
+
+        if ($user->khanza_admin) {
+            return $menus;
+        }
+
+        $username = $user->khanza_staff_code ?? $user->khanza_doctor_code;
+        $key = config('simrs.khanza_auth.identifier_key');
+        if ($user->khanza_identity === null || ! filled($username) || ! filled($key)) {
+            return [];
+        }
+
+        $permissions = array_values(array_unique(array_filter(array_column($menus, 'permission'))));
+        try {
+            $rights = DB::connection('khanza')->table('user')
+                ->whereRaw('id_user = AES_ENCRYPT(?, ?)', [$username, $key])->first($permissions);
+        } catch (QueryException) {
+            return [];
+        }
+
+        return array_filter($menus, fn (array $menu): bool => $menu['permission'] !== null
+            && ($rights->{$menu['permission']} ?? null) === 'true');
+    }
+
+    public function links(User $user): array
+    {
+        $links = [];
+        foreach (config('simrs.modules') as $slug => $module) {
+            $links[] = ['label' => $module['label'], 'icon' => $module['icon'], 'url' => route($slug === 'dashboard' ? 'dashboard' : $slug.'.index')];
+        }
+        foreach ($this->visible($user) as $slug => $module) {
+            $links[] = [
+                'label' => $module['label'],
+                'icon' => $module['icon'],
+                'icon_asset' => $module['icon_asset'] ?? null,
+                'url' => $slug === 'anjungan' ? route('kiosk.index') : route('menu.show', $slug),
+                'new_tab' => $module['new_tab'] ?? false,
+            ];
+        }
+
+        return $links;
+    }
+}

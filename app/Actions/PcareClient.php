@@ -1,0 +1,498 @@
+<?php
+
+namespace App\Actions;
+
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use RuntimeException;
+
+class PcareClient
+{
+    public function participant(string $type, string $number, int $userId, ?string $clientIp): array
+    {
+        $path = $type === 'nik' ? 'peserta/nik/' : 'peserta/';
+        $reference = (string) Str::uuid();
+        $start = hrtime(true);
+        $timestamp = (string) now()->timestamp;
+        $log = [
+            'reference' => $reference, 'user_id' => $userId, 'client_ip' => $clientIp,
+            'service' => 'PCare', 'operation' => 'Cek Peserta', 'method' => 'GET',
+            'url' => '{base-url}/'.$path.'{nomor}',
+            'headers' => json_encode([
+                'X-cons-id' => '[disamarkan]', 'X-timestamp' => $timestamp, 'X-signature' => '[disamarkan]',
+                'X-authorization' => '[disamarkan]', 'user_key' => '[disamarkan]',
+                'Accept' => 'application/json', 'Content-Type' => 'application/json',
+            ], JSON_THROW_ON_ERROR),
+            'payload' => null, 'http_status' => null, 'bpjs_code' => null, 'outcome' => 'configuration_error',
+        ];
+        $participant = null;
+
+        try {
+            $settings = $this->configuration();
+            if ($settings !== null) {
+                $base = rtrim($settings['pcare_url'], '/');
+                $log['url'] = $base.'/'.$path.'{nomor}';
+                $response = Http::withHeaders($this->headers($settings, $timestamp))
+                    ->withoutRedirecting()->connectTimeout(5)->timeout(12)
+                    ->get($base.'/'.$path.rawurlencode($number));
+                $log['http_status'] = $response->status();
+                $code = $response->json('metaData.code') ?? $response->json('metadata.code');
+                $log['bpjs_code'] = preg_match('/^[0-9]{1,3}$/', (string) (is_scalar($code) ? $code : '')) ? (int) $code : null;
+                $log['outcome'] = $response->successful() ? 'bpjs_error' : 'http_error';
+                if ($response->successful() && $log['bpjs_code'] === 200) {
+                    $log['outcome'] = 'decode_error';
+                    $participant = $this->decode($response->json('response'), $settings, $timestamp);
+                    $log['outcome'] = 'success';
+                }
+            }
+        } catch (DecryptException) {
+            $log['outcome'] = 'configuration_error';
+        } catch (ConnectionException) {
+            $log['outcome'] = 'connection_error';
+        } catch (RuntimeException $exception) {
+            if ($log['outcome'] !== 'decode_error') {
+                throw $exception;
+            }
+        } finally {
+            $log['duration_ms'] = (int) ((hrtime(true) - $start) / 1_000_000);
+            $log['created_at'] = now();
+            DB::table('bridging_logs')->insert($log);
+        }
+
+        return ['reference' => $reference, 'outcome' => $log['outcome'], 'http_status' => $log['http_status'],
+            'bpjs_code' => $log['bpjs_code'], 'participant' => $participant];
+    }
+
+    public function ensureConfigured(): void
+    {
+        if ($this->configuration() === null) {
+            throw new RuntimeException('Lengkapi konfigurasi PCare di menu Bridging.');
+        }
+    }
+
+    public function prolanis(string $type, string $number): ?array
+    {
+        $participant = $this->lookupParticipant($type, $number);
+
+        return $participant === null ? null : $this->programs($participant);
+    }
+
+    public function kioskParticipant(string $type, string $number): ?array
+    {
+        $participant = $this->lookupParticipant($type, $number);
+        if ($participant === null) {
+            return null;
+        }
+        $birth = (string) ($participant['tglLahir'] ?? '');
+        $date = date_create_immutable_from_format('!d-m-Y', $birth) ?: date_create_immutable_from_format('!Y-m-d', $birth);
+        $active = $participant['aktif'] ?? data_get($participant, 'statusPeserta.keterangan');
+        $gender = strtoupper(trim((string) ($participant['sex'] ?? $participant['jenisKelamin'] ?? $participant['jnsKelamin'] ?? '')));
+
+        return $this->programs($participant) + [
+            'nik' => trim((string) ($participant['noKTP'] ?? $participant['nik'] ?? ($type === 'nik' ? $number : ''))),
+            'noka' => trim((string) ($participant['noKartu'] ?? $participant['noka'] ?? ($type === 'noka' ? $number : ''))),
+            'nama' => trim((string) ($participant['nama'] ?? '')),
+            'tanggal_lahir' => $date && in_array($birth, [$date->format('d-m-Y'), $date->format('Y-m-d')], true) ? $date->format('Y-m-d') : null,
+            'jenis_kelamin' => match ($gender) {
+                'P', 'PEREMPUAN', 'WANITA' => 'P',
+                'L', 'LAKI-LAKI', 'PRIA' => 'L',
+                default => null,
+            },
+            'no_hp' => trim((string) ($participant['noHP'] ?? $participant['noTelepon'] ?? '')),
+            'fktp_kode' => (string) (data_get($participant, 'kdProviderPst.kdProvider') ?? data_get($participant, 'providerPst.kdProvider') ?? data_get($participant, 'faskes.kdProvider') ?? ''),
+            'fktp_nama' => (string) (data_get($participant, 'kdProviderPst.nmProvider') ?? data_get($participant, 'providerPst.nmProvider') ?? data_get($participant, 'faskes.nmProvider') ?? ''),
+            'aktif' => in_array(strtolower(trim((string) $active)), ['1', 'true', 'aktif', 'active'], true),
+        ];
+    }
+
+    public function bridgingParticipant(string $number): ?array
+    {
+        $participant = $this->lookupParticipant('noka', $number);
+        $card = $participant['noKartu'] ?? null;
+        if (! is_string($card) || trim($card) !== $number) {
+            return null;
+        }
+
+        $type = data_get($participant, 'jnsPeserta.nama');
+        $sex = $participant['sex'] ?? null;
+        $status = $participant['ketAktif'] ?? null;
+        $provider = data_get($participant, 'kdProviderPst.kdProvider') ?? data_get($participant, 'providerPst.kdProvider');
+
+        return [
+            'card' => trim($card),
+            'type' => is_string($type) ? trim($type) : '',
+            'gender' => match (is_string($sex) ? strtoupper(trim($sex)) : '') {
+                'P' => 'Perempuan',
+                'L' => 'Laki-laki',
+                default => '',
+            },
+            'status' => is_string($status) ? trim($status) : '',
+            'provider' => is_string($provider) ? trim($provider) : '',
+        ];
+    }
+
+    public function postBridging(string $endpoint, array $payload, callable $trace): array
+    {
+        $settings = $this->configuration() ?? throw new RuntimeException('Konfigurasi PCare belum lengkap.');
+        $timestamp = (string) now()->timestamp;
+        $headers = $this->headers($settings, $timestamp);
+        $headers['Content-Type'] = 'text/plain';
+        $url = $this->pcareRoot($settings['pcare_url']).'/'.$endpoint;
+        $safeHeaders = array_fill_keys(array_keys($headers), '[disamarkan]');
+        foreach (['X-timestamp', 'Accept', 'Content-Type'] as $name) {
+            $safeHeaders[$name] = $headers[$name];
+        }
+        $trace(['url' => $url, 'headers' => json_encode($safeHeaders, JSON_THROW_ON_ERROR),
+            'payload' => json_encode($this->safeBridgingPayload($payload), JSON_THROW_ON_ERROR)]);
+        $response = Http::withHeaders($headers)->withoutRedirecting()->connectTimeout(5)->timeout(30)
+            ->withBody(json_encode($payload, JSON_THROW_ON_ERROR), 'text/plain')
+            ->post($url);
+        $metadata = $response->json('metaData') ?? $response->json('metadata');
+        $code = (int) ($metadata['code'] ?? 0);
+        $body = $response->json('response');
+        $field = $endpoint === 'pendaftaran' ? 'noUrut' : 'noKunjungan';
+        $message = strtoupper(trim((string) ($metadata['message'] ?? '')));
+        $trace([
+            'http_status' => $response->status(),
+            'bpjs_code' => $code > 0 && $code < 1000 ? $code : null,
+            'response' => json_encode([
+                'metaData' => ['code' => $code ?: null, 'message' => in_array($message, ['CREATED', 'OK', 'NO_CONTENT'], true)
+                    ? $message : ($message === '' ? null : '[disamarkan]')],
+                'response' => $body === null ? null : '[disamarkan]',
+            ], JSON_THROW_ON_ERROR),
+        ]);
+        if ($response->successful() && $code === 201 && is_string($body)) {
+            $body = app(BpjsResponseDecoder::class)->decode($body, $settings['consumer_id'].$settings['secret_key'].$timestamp);
+        }
+        $entries = is_array($body) && array_is_list($body) ? $body : [$body];
+        $identifier = null;
+        $message = (string) ($metadata['message'] ?? '');
+        foreach ($entries as $entry) {
+            if (! is_array($entry)) {
+                continue;
+            }
+            $identifier ??= $entry[$field] ?? (($entry['field'] ?? null) === $field ? ($entry['message'] ?? null) : null);
+            if (is_string($entry['message'] ?? null)) {
+                $message .= ' '.$entry['message'];
+            }
+        }
+        $identifier = is_string($identifier) || is_int($identifier) ? trim((string) $identifier) : '';
+        $confirmed = $response->successful() && $code === 201 && self::validBridgingIdentifier($field, $identifier);
+        if ($confirmed) {
+            $trace(['response' => json_encode([
+                'metaData' => ['code' => 201, 'message' => 'CREATED'],
+                'response' => ['field' => $field, 'message' => '[disamarkan]'],
+            ], JSON_THROW_ON_ERROR)]);
+        }
+        $duplicate = in_array(409, [$response->status(), $code], true)
+            || preg_match('/sudah\s+(?:pernah\s+)?(?:terdaftar|didaftar|mendaftar|ada)|already\s+(?:registered|exists)/i', $message);
+        $rejected = in_array($response->status(), [400, 401, 403, 404, 422, 429], true)
+            || ($response->successful() && in_array($code, [400, 401, 403, 404, 422, 429], true));
+
+        return [
+            'state' => match (true) {
+                $confirmed => 'success',
+                (bool) $duplicate => 'duplicate',
+                $rejected => 'rejected',
+                default => 'uncertain',
+            },
+            'identifier' => $confirmed ? $identifier : null,
+            'http_status' => $response->status(),
+            'bpjs_code' => $code > 0 && $code < 1000 ? $code : null,
+        ];
+    }
+
+    private function safeBridgingPayload(array $payload): array
+    {
+        foreach ($payload as $key => $value) {
+            if (is_array($value)) {
+                $payload[$key] = $this->safeBridgingPayload($value);
+            } elseif ($value !== null && ! in_array($key, ['tglDaftar', 'tglPulang', 'tglEstRujuk', 'kunjSakit', 'kdTkp', 'rujukBalik', 'kdStatusPulang'], true)) {
+                $payload[$key] = '[disamarkan]';
+            }
+        }
+
+        return $payload;
+    }
+
+    public function findBridgingRegistration(string $card, string $poli, string $date): ?string
+    {
+        $identifiers = [];
+        $limit = 100;
+        for ($offset = 0; $offset < 2000; $offset += $limit) {
+            $page = $this->getEncryptedReference('pendaftaran/tglDaftar/'.rawurlencode($date).'/'.$offset.'/'.$limit);
+            $rows = $page['list'] ?? [];
+            if (! is_array($rows)) {
+                return null;
+            }
+            foreach ($rows as $row) {
+                $identifier = data_get($row, 'noUrut');
+                if (data_get($row, 'peserta.noKartu') === $card && data_get($row, 'poli.kdPoli') === $poli
+                    && (data_get($row, 'tgldaftar') ?? data_get($row, 'tglDaftar')) === $date
+                    && is_string($identifier) && self::validBridgingIdentifier('noUrut', $identifier)) {
+                    $identifiers[$identifier] = $identifier;
+                }
+            }
+            if (count($rows) < $limit) {
+                return count($identifiers) === 1 ? reset($identifiers) : null;
+            }
+        }
+
+        return null;
+    }
+
+    public static function validBridgingIdentifier(string $field, string $value): bool
+    {
+        $limit = $field === 'noUrut' ? 5 : 40;
+
+        return strlen($value) <= $limit && preg_match('/^[A-Za-z0-9-]+$/D', $value) === 1;
+    }
+
+    public function registerKioskVisit(string $card, string $provider, string $poli, string $date): string
+    {
+        $settings = $this->configuration();
+        if ($settings === null) {
+            return 'rejected';
+        }
+        $headers = $this->headers($settings, (string) now()->timestamp);
+        $headers['Content-Type'] = 'text/plain';
+        $payload = [
+            'kdProviderPeserta' => $provider, 'tglDaftar' => $date, 'noKartu' => $card, 'kdPoli' => $poli,
+            'keluhan' => 'kunjungan online', 'kunjSakit' => false, 'sistole' => 0, 'diastole' => 0,
+            'beratBadan' => 0, 'tinggiBadan' => 0, 'respRate' => 0, 'lingkarPerut' => 0,
+            'heartRate' => 0, 'rujukBalik' => 0, 'kdTkp' => '10',
+        ];
+
+        try {
+            $response = Http::withHeaders($headers)->withoutRedirecting()->connectTimeout(5)->timeout(30)
+                ->withBody(json_encode($payload, JSON_THROW_ON_ERROR), 'text/plain')
+                ->post($this->pcareRoot($settings['pcare_url']).'/pendaftaran');
+        } catch (ConnectionException) {
+            return 'uncertain';
+        }
+
+        $metadata = $response->json('metaData') ?? $response->json('metadata');
+        $code = (int) ($metadata['code'] ?? 0);
+        if ($response->successful() && $code === 201 && strtoupper(trim((string) ($metadata['message'] ?? ''))) === 'CREATED') {
+            return 'confirmed';
+        }
+        if (in_array($response->status(), [400, 401, 403, 404, 422, 429], true)
+            || ($response->successful() && in_array($code, [400, 401, 403, 404, 422, 429], true))) {
+            return 'rejected';
+        }
+
+        return 'uncertain';
+    }
+
+    private function lookupParticipant(string $type, string $number): ?array
+    {
+        return $this->getEncryptedReference('peserta/'.$type.'/'.rawurlencode($number));
+    }
+
+    public function doctorReferences(): array
+    {
+        return $this->namedReferences('dokter/0/500', 'kdDokter', 'nmDokter');
+    }
+
+    public function specialistReferences(): array
+    {
+        return $this->namedReferences('spesialis', 'kdSpesialis', 'nmSpesialis');
+    }
+
+    public function subspecialistReferences(string $specialistCode): array
+    {
+        return $this->namedReferences('spesialis/'.rawurlencode($specialistCode).'/subspesialis', 'kdSubSpesialis', 'nmSubSpesialis');
+    }
+
+    public function facilityReferences(): array
+    {
+        return $this->namedReferences('spesialis/sarana', 'kdSarana', 'nmSarana');
+    }
+
+    public function referralProviderReferences(string $subspecialistCode, string $facilityCode, string $date): array
+    {
+        $path = sprintf('spesialis/rujuk/subspesialis/%s/sarana/%s/tglEstRujuk/%s',
+            rawurlencode($subspecialistCode), rawurlencode($facilityCode), rawurlencode($date));
+
+        return $this->providerReferences($path);
+    }
+
+    public function specialReferralProviderReferences(string $code, string $card, string $date): array
+    {
+        $path = sprintf('spesialis/rujuk/khusus/%s/noKartu/%s/tglEstRujuk/%s',
+            rawurlencode($code), rawurlencode($card), rawurlencode($date));
+
+        return $this->providerReferences($path, 'application/json; charset=utf-8');
+    }
+
+    public function bloodDisorderReferralProviderReferences(string $code, string $subspecialistCode, string $card, string $date): array
+    {
+        $path = sprintf('spesialis/rujuk/khusus/%s/subspesialis/%s/noKartu/%s/tglEstRujuk/%s',
+            rawurlencode($code), rawurlencode($subspecialistCode), rawurlencode($card), rawurlencode($date));
+
+        return $this->providerReferences($path, 'application/json; charset=utf-8');
+    }
+
+    private function providerReferences(string $path, string $contentType = 'application/json'): array
+    {
+        return $this->namedReferences($path, 'kdppk', 'nmppk', [
+            'class' => 'kelas',
+            'branch' => 'nmkc',
+            'schedule' => 'jadwal',
+        ], $contentType);
+    }
+
+    private function namedReferences(string $path, string $codeField, string $nameField, array $additionalFields = [], string $contentType = 'application/json'): array
+    {
+        $response = $this->getEncryptedReference($path, $contentType);
+        if ($response === null) {
+            return [];
+        }
+        if (! is_array($response['list'] ?? null)) {
+            throw new RuntimeException('Respons referensi PCare tidak valid.');
+        }
+
+        $references = [];
+        foreach ($response['list'] as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $code = $row[$codeField] ?? null;
+            $name = $row[$nameField] ?? null;
+            if ((is_string($code) || is_int($code)) && is_string($name) && filled(trim((string) $code)) && filled(trim($name))) {
+                $reference = ['code' => trim((string) $code), 'name' => trim($name)];
+                foreach ($additionalFields as $key => $field) {
+                    $value = $row[$field] ?? null;
+                    $reference[$key] = is_string($value) ? trim($value) : '';
+                }
+                $references[] = $reference;
+            }
+        }
+
+        return $references;
+    }
+
+    private function getEncryptedReference(string $path, string $contentType = 'application/json'): ?array
+    {
+        $settings = $this->configuration();
+        if ($settings === null) {
+            throw new RuntimeException('Konfigurasi PCare belum lengkap.');
+        }
+        $timestamp = (string) now()->timestamp;
+        $url = $this->pcareRoot($settings['pcare_url']).'/'.$path;
+        $headers = $this->headers($settings, $timestamp);
+        $headers['Content-Type'] = $contentType;
+        $response = Http::withHeaders($headers)->withoutRedirecting()
+            ->connectTimeout(5)->timeout(30)->get($url);
+        $metadata = $response->json('metaData') ?? $response->json('metadata');
+        if (strtoupper(trim($response->body())) === 'NO_CONTENT'
+            || strtoupper(trim((string) ($metadata['message'] ?? ''))) === 'NO_CONTENT') {
+            return null;
+        }
+        if (! $response->successful() || (int) ($metadata['code'] ?? 0) !== 200) {
+            throw new RuntimeException('Lookup PCare gagal.');
+        }
+
+        return app(BpjsResponseDecoder::class)->decode($response->json('response'), $settings['consumer_id'].$settings['secret_key'].$timestamp);
+    }
+
+    private function programs(array $participant): array
+    {
+        return [
+            'peserta_prolanis' => $this->firstProgram($participant, ['pstProl', 'kelompokProlanis', 'pesertaProlanis', 'prolanis']),
+            'peserta_prb' => $this->firstProgram($participant, ['pstPrb', 'programPRB', 'programPrb', 'pesertaPRB', 'prb']),
+        ];
+    }
+
+    private function pcareRoot(string $url): string
+    {
+        $base = rtrim($url, '/');
+
+        return preg_match('~/pcare-rest(?:-v\d+(?:\.\d+)?)?$~i', $base)
+            ? $base
+            : preg_replace('~^(https://[^/]+)(?:/.*)?$~i', '$1/pcare-rest', $base);
+    }
+
+    private function firstProgram(array $participant, array $fields): ?string
+    {
+        foreach ($fields as $field) {
+            $value = $participant[$field] ?? null;
+            if (is_scalar($value) && ! in_array(strtolower(trim((string) $value)), ['', '-', 'null'], true)) {
+                return mb_substr(trim((string) $value), 0, 50);
+            }
+        }
+
+        return null;
+    }
+
+    public function prepareParticipantCurl(string $type, string $number): ?string
+    {
+        try {
+            $settings = $this->configuration();
+        } catch (DecryptException) {
+            return null;
+        }
+        if ($settings === null) {
+            return null;
+        }
+
+        $path = $type === 'nik' ? 'peserta/nik/' : 'peserta/';
+        $quote = static fn (string $value): string => "'".str_replace("'", "'\"'\"'", $value)."'";
+        $parts = ['curl --request GET', '--url '.$quote(rtrim($settings['pcare_url'], '/').'/'.$path.rawurlencode($number))];
+        foreach ($this->headers($settings, (string) now()->timestamp) as $name => $value) {
+            $parts[] = '--header '.$quote($name.': '.$value);
+        }
+
+        return implode(' ', $parts);
+    }
+
+    private function headers(array $settings, string $timestamp): array
+    {
+        return [
+            'X-cons-id' => $settings['consumer_id'],
+            'X-timestamp' => $timestamp,
+            'X-signature' => base64_encode(hash_hmac('sha256', $settings['consumer_id'].'&'.$timestamp, $settings['secret_key'], true)),
+            'X-authorization' => 'Basic '.base64_encode($settings['username'].':'.$settings['password'].':'.$settings['application_code']),
+            'user_key' => $settings['pcare_user_key'],
+            'Accept' => 'application/json',
+            'Content-Type' => 'application/json',
+        ];
+    }
+
+    private function configuration(): ?array
+    {
+        $keys = ['pcare_url', 'consumer_id', 'secret_key', 'username', 'password', 'application_code', 'pcare_user_key'];
+        $settings = DB::table('bridging_settings')->whereIn('name', $keys)->pluck('encrypted_value', 'name')
+            ->map(fn (string $value): string => Crypt::decryptString($value))->all();
+        foreach ($keys as $key) {
+            if (! filled($settings[$key] ?? null)) {
+                return null;
+            }
+        }
+        if (! ctype_digit($settings['consumer_id']) || ! ctype_digit($settings['application_code'])
+            || str_contains($settings['pcare_url'], '\\')) {
+            return null;
+        }
+        $parts = parse_url($settings['pcare_url']);
+        if (($parts['scheme'] ?? null) !== 'https' || empty($parts['host'])
+            || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])) {
+            return null;
+        }
+
+        return $settings;
+    }
+
+    private function decode(mixed $response, array $settings, string $timestamp): array
+    {
+        $decoded = (new BpjsResponseDecoder)->decode($response, $settings['consumer_id'].$settings['secret_key'].$timestamp);
+        if (! is_string($decoded['noKartu'] ?? null) || ! is_string($decoded['nama'] ?? null)) {
+            throw new RuntimeException('Invalid participant data.');
+        }
+
+        return array_filter(array_intersect_key($decoded, array_flip(['noKartu', 'nama', 'aktif', 'ketAktif', 'tglLahir', 'jnsKelamin'])), is_scalar(...));
+    }
+}
