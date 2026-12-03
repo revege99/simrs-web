@@ -136,7 +136,7 @@ test('a nurse opens the CPPT route and saves an examination under their Khanza s
         'khanza_outpatient_access' => true,
     ]);
     DB::connection('khanza')->table('pegawai')->insert(['nik' => 'N01', 'nama' => 'Perawat Uji']);
-    $this->actingAs($nurse)
+    $response = $this->actingAs($nurse)
         ->get(route('rawat-jalan.cppt', ['section' => 'pemeriksaan', 'visit' => $visit]))
         ->assertOk()
         ->assertSee('Pasien CPPT Uji')
@@ -145,7 +145,10 @@ test('a nurse opens the CPPT route and saves an examination under their Khanza s
         ->assertSee('Input Resep')
         ->assertSee('Tensi (mmHg)')
         ->assertSee('aria-label="Data pemeriksaan"', escape: false)
+        ->assertSee('x-on:click="openDictation($event)"', escape: false)
         ->assertDontSee('showTab(', escape: false);
+
+    expect(preg_match('/<script\b(?=[^>]*\bdata-csrf=)(?=[^>]*\bdefer="[^"]*")[^>]*>/s', $response->getContent()))->toBe(1);
 
     $component = Livewire::test('rawat-jalan.cppt', ['visitNumber' => $visit, 'section' => 'pemeriksaan'])
         ->assertSet('examTime', '01:15:42')

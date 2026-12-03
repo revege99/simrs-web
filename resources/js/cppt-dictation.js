@@ -73,7 +73,7 @@ export function cpptDictation() {
         preview: '',
         message: '',
 
-        async open(event) {
+        async openDictation(event) {
             this.trigger = event.currentTarget;
             this.field = document.getElementById(this.trigger.dataset.dictationField);
             if (!this.field || this.field.disabled || this.field.readOnly) return;

@@ -31,6 +31,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureDefaults();
+        app('livewire')->useScriptTagAttributes(['defer' => true]);
 
         Gate::define('manage-khanza-registration', fn (User $user): bool => $user->hasVerifiedEmail()
             && (in_array($user->id, config('simrs.registration_operator_ids'), true)
