@@ -236,6 +236,12 @@ test('admins can update facility images and Home serves the saved wallpaper', fu
     $this->get(route('menu.show', 'setting'))->assertOk()->assertSee('Data Setting');
     $this->get(route('dashboard.wallpaper'))->assertNoContent();
     $this->get(route('dashboard'))->assertSee(route('dashboard.wallpaper', absolute: false));
+    $this->withServerVariables([
+        'SCRIPT_NAME' => '/simrs-web/public/index.php',
+        'SCRIPT_FILENAME' => 'C:/laragon/www/simrs-web/public/index.php',
+    ])
+        ->get('/simrs-web/public/dashboard')
+        ->assertSee("background-image: url('/simrs-web/public/dashboard/wallpaper')", escape: false);
 
     $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==');
     Livewire::test('menu.facility-settings')
