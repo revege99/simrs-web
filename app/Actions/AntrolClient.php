@@ -2,6 +2,7 @@
 
 namespace App\Actions;
 
+use App\Support\BridgingLogDetail;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
@@ -50,10 +51,7 @@ class AntrolClient
             'reference' => (string) Str::uuid(), 'user_id' => $userId, 'client_ip' => $clientIp,
             'service' => 'Antrol', 'operation' => $operation, 'method' => 'GET',
             'url' => '{base-url}'.$path, 'http_status' => null, 'bpjs_code' => null, 'payload' => null,
-            'headers' => json_encode([
-                'x-cons-id' => '[disamarkan]', 'x-timestamp' => $timestamp,
-                'x-signature' => '[disamarkan]', 'user_key' => '[disamarkan]',
-            ], JSON_THROW_ON_ERROR),
+            'headers' => '{}', 'response' => null,
             'outcome' => 'configuration_error',
         ];
         $rows = [];
@@ -62,14 +60,17 @@ class AntrolClient
             $settings = $this->configuration();
             if ($settings !== null) {
                 $log['url'] = rtrim($settings['antrol_url'], '/').$path;
-                $response = Http::withHeaders([
+                $headers = [
                     'x-cons-id' => $settings['consumer_id'],
                     'x-timestamp' => $timestamp,
                     'x-signature' => base64_encode(hash_hmac('sha256', $settings['consumer_id'].'&'.$timestamp, $settings['secret_key'], true)),
                     'user_key' => $settings['antrol_user_key'],
-                ])->withoutRedirecting()->connectTimeout(5)->timeout(12)->get($log['url']);
+                ];
+                $log['headers'] = BridgingLogDetail::seal($headers);
+                $response = Http::withHeaders($headers)->withoutRedirecting()->connectTimeout(5)->timeout(12)->get($log['url']);
 
                 $log['http_status'] = $response->status();
+                $log['response'] = BridgingLogDetail::response($response);
                 $code = $response->json('metadata.code') ?? $response->json('metaData.code');
                 $log['bpjs_code'] = preg_match('/^[0-9]{1,3}$/', (string) (is_scalar($code) ? $code : '')) ? (int) $code : null;
                 $log['outcome'] = $response->successful() ? 'bpjs_error' : 'http_error';
@@ -116,9 +117,7 @@ class AntrolClient
             'reference' => (string) Str::uuid(), 'user_id' => $userId, 'client_ip' => $clientIp,
             'service' => 'Antrol', 'operation' => 'Panggil Antrean', 'method' => 'POST',
             'url' => '{base-url}/antrean/panggil',
-            'headers' => json_encode(['x-cons-id' => '[disamarkan]', 'x-timestamp' => $timestamp,
-                'x-signature' => '[disamarkan]', 'user_key' => '[disamarkan]', 'Content-Type' => 'application/json'], JSON_THROW_ON_ERROR),
-            'payload' => json_encode(array_replace($payload, ['nomorkartu' => '[disamarkan]']), JSON_THROW_ON_ERROR),
+            'headers' => '{}', 'payload' => BridgingLogDetail::seal($payload),
             'response' => null, 'http_status' => null, 'bpjs_code' => null, 'outcome' => 'configuration_error',
         ];
         $message = 'Konfigurasi Antrol belum lengkap.';
@@ -127,12 +126,15 @@ class AntrolClient
             if ($settings !== null) {
                 $base = preg_replace('~/antrean/(?:add|panggil)$~i', '', rtrim($settings['antrol_url'], '/'));
                 $log['url'] = $base.'/antrean/panggil';
-                $response = Http::withHeaders([
+                $headers = [
                     'x-cons-id' => $settings['consumer_id'],
                     'x-timestamp' => $timestamp,
                     'x-signature' => base64_encode(hash_hmac('sha256', $settings['consumer_id'].'&'.$timestamp, $settings['secret_key'], true)),
                     'user_key' => $settings['antrol_user_key'],
-                ])->withoutRedirecting()->connectTimeout(5)->timeout(12)->post($log['url'], $payload);
+                    'Content-Type' => 'application/json',
+                ];
+                $log['headers'] = BridgingLogDetail::seal($headers);
+                $response = Http::withHeaders($headers)->withoutRedirecting()->connectTimeout(5)->timeout(12)->post($log['url'], $payload);
                 $log['http_status'] = $response->status();
                 $metadata = $response->json('metadata') ?? $response->json('metaData') ?? [];
                 $code = filter_var($metadata['code'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 999]]);
@@ -150,10 +152,7 @@ class AntrolClient
                     'uncertain' => 'Respons Antrol belum dapat dipastikan.',
                     default => 'Antrol menolak pengiriman.',
                 };
-                $log['response'] = json_encode([
-                    'metadata' => ['code' => $log['bpjs_code'], 'message' => $message],
-                    'response' => $response->json('response') === null ? null : '[disamarkan]',
-                ], JSON_THROW_ON_ERROR);
+                $log['response'] = BridgingLogDetail::response($response);
             }
         } catch (DecryptException) {
             $message = 'Kredensial Antrol belum dapat dibaca.';

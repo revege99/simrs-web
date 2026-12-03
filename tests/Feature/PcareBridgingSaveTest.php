@@ -3,6 +3,7 @@
 use App\Actions\BpjsResponseDecoder;
 use App\Actions\SavePcareBridging;
 use App\Models\User;
+use App\Support\BridgingLogDetail;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -75,7 +76,7 @@ test('PCare records registration only and later resumes with one visit POST', fu
     Http::preventStrayRequests();
     Http::fake([
         'https://pcare.example.test/pcare-rest/pendaftaran' => pcareCreated('noUrut', 'A03'),
-        'https://pcare.example.test/pcare-rest/kunjungan' => pcareCreated('noKunjungan', 'K-01'),
+        'https://pcare.example.test/pcare-rest/kunjungan/V1' => pcareCreated('noKunjungan', 'K-01'),
     ]);
     $writer = app(SavePcareBridging::class);
 
@@ -84,16 +85,18 @@ test('PCare records registration only and later resumes with one visit POST', fu
     $this->assertDatabaseCount('pcare_kunjungan_umum', 0, 'khanza');
     Http::assertSentCount(1);
 
-    $writer->submit(bridgingWriteInput(), bridgingWriteContext(), true, null, -1, '');
+    $writer->submit(bridgingWriteInput() + ['kode-diagnosa-2' => '', 'kode-diagnosa-3' => ' '], bridgingWriteContext(), true, null, -1, '');
     $writer->submit(bridgingWriteInput(), bridgingWriteContext(), true, null, -1, '');
     Http::assertSentCount(2);
     Http::assertSent(function (Request $request): bool {
         $payload = json_decode($request->body(), true);
 
-        return $request->url() === 'https://pcare.example.test/pcare-rest/kunjungan'
+        return $request->url() === 'https://pcare.example.test/pcare-rest/kunjungan/V1'
             && $request->method() === 'POST' && $request->hasHeader('Content-Type', 'text/plain')
             && $request->hasHeader('user_key', 'test-key') && $payload['tglDaftar'] === '28-11-2026'
-            && array_key_exists('rujukLanjut', $payload) && $payload['rujukLanjut'] === null;
+            && array_key_exists('rujukLanjut', $payload) && $payload['rujukLanjut'] === null
+            && array_key_exists('kdDiag2', $payload) && $payload['kdDiag2'] === null
+            && array_key_exists('kdDiag3', $payload) && $payload['kdDiag3'] === null;
     });
     $this->assertDatabaseHas('pcare_kunjungan_umum', ['noKunjungan' => 'K-01', 'kdStatusPulang' => '3'], 'khanza');
 });
@@ -102,7 +105,7 @@ test('PCare stores referrals only in their selected Khanza table', function (str
     Http::preventStrayRequests();
     Http::fake([
         'https://pcare.example.test/pcare-rest/pendaftaran' => pcareCreated('noUrut', 'A04'),
-        'https://pcare.example.test/pcare-rest/kunjungan' => pcareCreated('noKunjungan', 'K-02'),
+        'https://pcare.example.test/pcare-rest/kunjungan/V1' => pcareCreated('noKunjungan', 'K-02'),
     ]);
     $context = bridgingWriteContext();
     $context['kind']['code'] = $code;
@@ -117,7 +120,7 @@ test('PCare stores referrals only in their selected Khanza table', function (str
 
         $payload = json_decode($request->body(), true);
 
-        return $request->url() === 'https://pcare.example.test/pcare-rest/kunjungan'
+        return $request->url() === 'https://pcare.example.test/pcare-rest/kunjungan/V1'
             && $payload['rujukLanjut'] === $expected && $payload['kdStatusPulang'] === '4'
             && $payload['alasanTacc'] === 'D56.1 - Diagnosa Uji';
     });
@@ -134,7 +137,7 @@ test('duplicate PCare registration is recovered only from a matching remote entr
     Http::fake([
         'https://pcare.example.test/pcare-rest/pendaftaran' => Http::response(['metaData' => ['code' => 409]], 409),
         'https://pcare.example.test/pcare-rest/pendaftaran/tglDaftar/28-11-2026/0/100' => Http::response(['metaData' => ['code' => 200], 'response' => 'fixture']),
-        'https://pcare.example.test/pcare-rest/kunjungan' => pcareCreated('noKunjungan', 'K-03'),
+        'https://pcare.example.test/pcare-rest/kunjungan/V1' => pcareCreated('noKunjungan', 'K-03'),
     ]);
     $this->mock(BpjsResponseDecoder::class)->shouldReceive('decode')->once()->andReturn(['list' => [[
         'noUrut' => 'B3', 'tgldaftar' => '28-11-2026', 'peserta' => ['noKartu' => '0000000000001'], 'poli' => ['kdPoli' => '001'],
@@ -146,52 +149,75 @@ test('duplicate PCare registration is recovered only from a matching remote entr
     Http::assertSentCount(3);
 });
 
-test('an uncertain remote result blocks repeated POST and leaves registration intact', function () {
+test('an uncertain log does not block a new visit POST when only registration is saved', function () {
     Http::preventStrayRequests();
     Http::fake([
         'https://pcare.example.test/pcare-rest/pendaftaran' => pcareCreated('noUrut', 'A05'),
-        'https://pcare.example.test/pcare-rest/kunjungan' => Http::response([], 503),
+        'https://pcare.example.test/pcare-rest/kunjungan/V1' => Http::sequence()->push([
+            'metaData' => ['code' => 404, 'message' => 'Data pendaftaran tidak ditemukan.'], 'response' => null,
+        ], 412)->push(['metaData' => ['code' => 201], 'response' => ['field' => 'noKunjungan', 'message' => 'K-05']], 201),
     ]);
     $writer = app(SavePcareBridging::class);
     $save = fn () => $writer->submit(bridgingWriteInput(), bridgingWriteContext(), true, null, -1, '');
 
-    expect($save)->toThrow(ValidationException::class, 'Kunjungan belum dapat dipastikan')
-        ->and($save)->toThrow(ValidationException::class, 'hasil sebelumnya belum pasti');
+    expect($save)->toThrow(ValidationException::class, 'Kunjungan belum dapat dipastikan');
     Http::assertSentCount(2);
     $this->assertDatabaseHas('pcare_pendaftaran', ['noUrut' => 'A05'], 'khanza');
     $this->assertDatabaseCount('pcare_kunjungan_umum', 0, 'khanza');
     $log = DB::table('bridging_logs')->where('operation', 'CPPT kunjungan')->first();
     expect($log->outcome)->toBe('uncertain')
-        ->and($log->http_status)->toBe(503)
-        ->and($log->url)->toBe('https://pcare.example.test/pcare-rest/kunjungan')
-        ->and(json_decode($log->payload, true)['noKartu'])->toBe('[disamarkan]')
-        ->and(json_decode($log->headers, true)['Content-Type'])->toBe('text/plain')
-        ->and(json_decode($log->headers, true)['X-authorization'])->toBe('[disamarkan]');
+        ->and($log->http_status)->toBe(412)
+        ->and($log->url)->toBe('https://pcare.example.test/pcare-rest/kunjungan/V1')
+        ->and($log->payload)->not->toContain('0000000000001')
+        ->and(json_decode(BridgingLogDetail::display($log->payload, ''), true)['noKartu'])->toBe('0000000000001')
+        ->and(json_decode(BridgingLogDetail::display($log->headers, ''), true)['Content-Type'])->toBe('text/plain')
+        ->and(json_decode(BridgingLogDetail::display($log->headers, ''), true)['X-authorization'])->toBe('Basic '.base64_encode('test-user:test-password:095'))
+        ->and(BridgingLogDetail::display($log->response, ''))->toContain('Data pendaftaran tidak ditemukan.');
+
+    expect($save())->toBe('Kunjungan PCare tersimpan.')
+        ->and($save())->toBe('Kunjungan PCare sudah tercatat.');
+    $this->assertDatabaseHas('pcare_kunjungan_umum', ['noKunjungan' => 'K-05'], 'khanza');
+    expect(DB::table('bridging_logs')->where('operation', 'CPPT kunjungan')->distinct()->count('reference'))->toBe(2);
+    Http::assertSentCount(3);
+});
+
+test('a logging failure does not block PCare registration or the local write', function () {
+    Schema::drop('bridging_logs');
+    Http::preventStrayRequests();
+    Http::fake(['https://pcare.example.test/pcare-rest/pendaftaran' => pcareCreated('noUrut', 'A07')]);
+
+    expect(app(SavePcareBridging::class)->submit(bridgingWriteInput(), bridgingWriteContext(), false, null, -1, ''))
+        ->toBe('Pendaftaran PCare tersimpan.');
+    $this->assertDatabaseHas('pcare_pendaftaran', ['noUrut' => 'A07'], 'khanza');
+    Http::assertSentCount(1);
 });
 
 test('PCare rejection allows a corrected visit retry without repeating registration', function () {
     Http::preventStrayRequests();
     Http::fake([
         'https://pcare.example.test/pcare-rest/pendaftaran' => pcareCreated('noUrut', 'A06'),
-        'https://pcare.example.test/pcare-rest/kunjungan' => Http::sequence()
-            ->push(['metaData' => ['code' => 422]], 422)
+        'https://pcare.example.test/pcare-rest/kunjungan/V1' => Http::sequence()
+            ->push([
+                'response' => [['field' => 'suhu', 'message' => 'suhu tidak valid']],
+                'metaData' => ['code' => 412, 'message' => 'PRECONDITION_FAILED'],
+            ], 412)
             ->push(['metaData' => ['code' => 201], 'response' => [['field' => 'noKunjungan', 'message' => 'K-06']]], 201),
     ]);
     $writer = app(SavePcareBridging::class);
     $save = fn () => $writer->submit(bridgingWriteInput(), bridgingWriteContext(), true, null, -1, '');
 
-    expect($save)->toThrow(ValidationException::class, 'Kunjungan ditolak PCare (kode 422)');
+    expect($save)->toThrow(ValidationException::class, 'suhu tidak valid');
     $this->assertDatabaseHas('pcare_pendaftaran', ['noUrut' => 'A06'], 'khanza');
     expect($save())->toBe('Kunjungan PCare tersimpan.');
     $this->assertDatabaseHas('pcare_kunjungan_umum', ['noKunjungan' => 'K-06'], 'khanza');
     Http::assertSentCount(3);
     $logs = DB::table('bridging_logs')->where('operation', 'CPPT kunjungan')->get()->keyBy('outcome');
     expect($logs->keys()->all())->toContain('success', 'rejected')
-        ->and(json_decode($logs['success']->response, true)['response'])->toBe(['field' => 'noKunjungan', 'message' => '[disamarkan]'])
-        ->and(json_decode($logs['rejected']->response, true)['metaData']['code'])->toBe(422);
+        ->and(json_decode(BridgingLogDetail::display($logs['success']->response, ''), true)['response'])->toBe([['field' => 'noKunjungan', 'message' => 'K-06']])
+        ->and(json_decode(BridgingLogDetail::display($logs['rejected']->response, ''), true)['metaData']['code'])->toBe(412);
     $this->actingAs(User::factory()->create(['khanza_admin' => true]))
         ->get(route('menu.show', 'log-bridging'))->assertOk()
-        ->assertSee('https://pcare.example.test/pcare-rest/kunjungan')
-        ->assertSee('Respons')->assertSee('noKunjungan')->assertSee('[disamarkan]')
-        ->assertDontSee('test-password')->assertDontSee('0000000000001')->assertDontSee('K-06');
+        ->assertSee('https://pcare.example.test/pcare-rest/kunjungan/V1')
+        ->assertSee('Respons')->assertSee('noKunjungan')->assertSee('0000000000001')->assertSee('K-06')
+        ->assertSee('Basic '.base64_encode('test-user:test-password:095'));
 });

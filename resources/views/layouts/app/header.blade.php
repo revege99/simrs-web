@@ -2,6 +2,9 @@
 <html lang="id" class="scroll-pt-16">
     <head>
         @include('partials.head')
+        @if (\App\Support\DevDebugger::enabled() && auth()->user()?->khanza_admin && auth()->user()->hasVerifiedEmail())
+            <meta name="simrs-debug-response" content="">
+        @endif
     </head>
     <body class="min-h-screen bg-workspace pt-16 text-workspace-ink dark:bg-zinc-950 dark:text-zinc-100">
         @php($modules = config('simrs.modules'))
@@ -19,9 +22,9 @@
                             @php($routeName = $slug === 'dashboard' ? 'dashboard' : $slug.'.index')
                             @php($active = request()->routeIs($slug === 'dashboard' ? 'dashboard' : $slug.'.*'))
                             <a href="{{ route($routeName) }}" @if ($active) aria-current="{{ request()->routeIs($routeName) ? 'page' : 'location' }}" @endif
-                                @class(['flex min-h-10 items-center gap-2 whitespace-nowrap rounded-lg px-3 text-xs font-[550] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600',
-                                    'workspace-active' => $active,
-                                    'text-workspace-heading hover:bg-workspace-stripe hover:text-teal-950 dark:text-zinc-200 dark:hover:bg-zinc-800' => ! $active])>
+                                @class(['flex h-8 items-center gap-2 whitespace-nowrap rounded-md px-3 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600',
+                                    'workspace-active font-semibold' => $active,
+                                    'font-[550] text-workspace-heading hover:bg-workspace-stripe hover:text-teal-950 dark:text-zinc-200 dark:hover:bg-zinc-800' => ! $active])>
                                 <flux:icon :icon="$module['icon']" class="size-4" />
                                 {{ $module['label'] }}
                             </a>
@@ -31,8 +34,8 @@
 
                 <div class="flex shrink-0 items-center gap-2">
                     <flux:modal.trigger name="module-search" shortcut="ctrl.k">
-                        <button type="button" aria-label="Cari modul" aria-keyshortcuts="Control+K" class="flex min-h-10 items-center gap-2 rounded-lg border border-workspace-line px-2.5 text-xs font-[550] text-workspace-ink hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800">
-                            <flux:icon.magnifying-glass class="size-5" />
+                        <button type="button" aria-label="Cari modul" aria-keyshortcuts="Control+K" class="flex h-[30px] cursor-pointer items-center gap-2 rounded-[5px] border border-workspace-line px-2.5 text-xs font-[550] text-workspace-ink hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800">
+                            <flux:icon.magnifying-glass class="size-4" />
                             <span class="hidden sm:inline">Cari modul</span>
                             <kbd class="hidden rounded border border-workspace-line px-1.5 font-sans text-compact-table font-normal text-workspace-secondary md:inline dark:border-zinc-700 dark:text-zinc-300">Ctrl+K</kbd>
                         </button>
@@ -68,6 +71,10 @@
         </flux:modal>
 
         {{ $slot }}
+
+        @if (\App\Support\DevDebugger::enabled() && auth()->user()?->khanza_admin && auth()->user()->hasVerifiedEmail())
+            <x-dev-debug-panel />
+        @endif
 
         @persist('toast')
             <flux:toast.group>

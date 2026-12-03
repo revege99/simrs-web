@@ -2,10 +2,12 @@
 
 use App\Actions\CpptCatalog;
 use App\Actions\PcareClient;
+use App\Actions\SavePcareBridging;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
 beforeEach(function () {
@@ -304,7 +306,7 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         ->andReturn([['code' => '0114R049', 'name' => 'PPK Uji', 'class' => 'D', 'branch' => 'Cabang Uji', 'schedule' => 'Senin 08:00–12:00']]);
     $pcare->shouldReceive('bridgingParticipant')->with('0000000000001')->twice()
         ->andReturn(['card' => '0000000000001', 'type' => 'PEKERJA MANDIRI', 'gender' => 'Perempuan', 'status' => 'AKTIF', 'provider' => '0114A026'], null);
-    Livewire::test('rawat-jalan.cppt', ['section' => 'bridging', 'visitNumber' => $visit])
+    $page = Livewire::test('rawat-jalan.cppt', ['section' => 'bridging', 'visitNumber' => $visit])
         ->assertSet('bridgingStartDate', '2026-11-24')
         ->assertSet('bridgingEndDate', '2026-11-24')
         ->set('bridgingStartDate', null)->set('bridgingEndDate', null)
@@ -316,7 +318,7 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         ->call('openBridgingForm')
         ->assertSee('value="0114A026"', escape: false)
         ->assertSee('form="cppt-bridging-save"', escape: false)
-        ->call('savePcareBridging', [], false, null, '', '')->assertHasErrors('pcareSave')
+        ->call('savePcareBridging', [], false, null, '', '')->assertDispatched('toast-show')->assertSet('bridgingFormOpen', true)
         ->assertSeeInOrder(['Pendaftaran', 'Pemeriksaan Fisik', 'Tgl. Kunj', 'Tgl Pulang', 'Rujuk Lanjut'])
         ->assertSee('0000000000001')
         ->assertSee('Poli PCare Uji')->assertSee('value="001"', escape: false)
@@ -361,8 +363,19 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         ->assertSet('bloodDisorderProvider', ['code' => '0114R051', 'name' => 'PPK Thalasemia Uji'])
         ->assertSet('specialReferralProvider.code', '0114R050')
         ->set('bloodDisorderSubspecialist', '30')->assertSet('bloodDisorderProvider', null)
-        ->set('specialReferralCode', 'HIV')->assertSet('specialReferralProvider', null)
-        ->call('closeBridgingForm')->assertDontSee('Pemeriksaan Fisik')->assertSet('referralSubspecialist', null)
+        ->set('specialReferralCode', 'HIV')->assertSet('specialReferralProvider', null);
+
+    $writer = $this->mock(SavePcareBridging::class);
+    $writer->shouldReceive('submit')->once()->andThrow(ValidationException::withMessages(['pcareResponse' => 'suhu tidak valid']));
+    $page->call('savePcareBridging', ['tglDaftar' => '2026-11-26'], true, null, '', '')
+        ->assertHasNoErrors()->assertDispatched('toast-show', slots: [
+            'text' => 'suhu tidak valid', 'heading' => 'Bridging belum tersimpan',
+        ])->assertSet('bridgingFormOpen', true);
+
+    $writer->shouldReceive('submit')->once()->andReturn('Pendaftaran PCare tersimpan.');
+    $page->call('savePcareBridging', ['tglDaftar' => '2026-11-26'], false, null, '', '')
+        ->assertHasNoErrors()->assertDispatched('toast-show', slots: ['text' => 'Pendaftaran PCare tersimpan.'])
+        ->assertSet('bridgingFormOpen', false)->assertDontSee('Pemeriksaan Fisik')->assertSet('referralSubspecialist', null)
         ->call('openBridgingForm')->assertSet('bridgingParticipant', null)
         ->assertSee('Data peserta yang cocok tidak ditemukan di PCare.')
         ->assertDontSee('PEKERJA MANDIRI')

@@ -56,9 +56,9 @@
                         <div><dt class="font-semibold">Referensi</dt><dd class="break-all">{{ $entry->reference }}</dd></div>
                         <div><dt class="font-semibold">Petugas dan IP</dt><dd>{{ $entry->operator_name ?? '—' }} · {{ $entry->client_ip ?? '—' }}</dd></div>
                         <div><dt class="font-semibold">Metode dan URL</dt><dd class="break-all">{{ $entry->method }} {{ $entry->url }}</dd></div>
-                        <div><dt class="font-semibold">Header</dt><dd><pre class="overflow-x-auto rounded bg-workspace p-2 dark:bg-zinc-800">{{ json_encode(json_decode($entry->headers, true), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) }}</pre></dd></div>
-                        <div><dt class="font-semibold">Payload</dt><dd><pre class="max-h-72 overflow-auto rounded bg-workspace p-2 dark:bg-zinc-800">{{ $entry->payload === null ? 'Tanpa body' : json_encode(json_decode($entry->payload, true), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) }}</pre></dd></div>
-                        <div><dt class="font-semibold">Respons</dt><dd><pre class="max-h-72 overflow-auto rounded bg-workspace p-2 dark:bg-zinc-800">{{ ($entry->response ?? null) === null ? 'Respons tidak tercatat' : json_encode(json_decode($entry->response, true), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) }}</pre></dd></div>
+                        <div><dt class="font-semibold">Header</dt><dd><pre class="overflow-x-auto rounded bg-workspace p-2 dark:bg-zinc-800">{{ \App\Support\BridgingLogDetail::display($entry->headers, 'Header tidak tercatat') }}</pre></dd></div>
+                        <div><dt class="font-semibold">Payload</dt><dd><pre class="max-h-72 overflow-auto rounded bg-workspace p-2 dark:bg-zinc-800">{{ \App\Support\BridgingLogDetail::display($entry->payload, 'Tanpa body') }}</pre></dd></div>
+                        <div><dt class="font-semibold">Respons</dt><dd><pre class="max-h-72 overflow-auto rounded bg-workspace p-2 dark:bg-zinc-800">{{ \App\Support\BridgingLogDetail::display($entry->response ?? null, 'Respons tidak tercatat') }}</pre></dd></div>
                         <div><dt class="font-semibold">Kode BPJS</dt><dd>{{ $entry->bpjs_code ?? '—' }}</dd></div>
                     </dl>
                     @if ($entry->service === 'PCare' && $entry->method === 'GET' && $entry->operation === 'Cek Peserta')

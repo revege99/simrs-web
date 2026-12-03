@@ -2,6 +2,7 @@
 
 use App\Actions\CallOutpatientQueue;
 use App\Models\User;
+use App\Support\BridgingLogDetail;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -75,8 +76,8 @@ test('a missing Antrol queue can be retried and a successful status is preserved
         && $request['waktu'] === now()->getTimestampMs() && $request['nomorkartu'] === '0000000000001'
         && $request['tanggalperiksa'] === '2026-11-30' && $request['kodepoli'] === '001' && $request['status'] === 1);
     $log = DB::table('bridging_logs')->where('outcome', 'not_found')->first();
-    expect(json_decode($log->payload, true)['nomorkartu'])->toBe('[disamarkan]')
-        ->and(json_decode($log->response, true)['metadata']['message'])->toBe('Data tidak ditemukan');
+    expect(json_decode(BridgingLogDetail::display($log->payload, ''), true)['nomorkartu'])->toBe('0000000000001')
+        ->and(json_decode(BridgingLogDetail::display($log->response, ''), true)['metadata']['message'])->toBe('Data tidak ditemukan');
 });
 
 test('Next advances past skipped patients and Skip offers a separate callback', function () {

@@ -3,11 +3,12 @@
 namespace App\Actions;
 
 use DateTimeImmutable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-use Ramsey\Uuid\Uuid;
 use Throwable;
 
 class SavePcareBridging
@@ -124,7 +125,9 @@ class SavePcareBridging
             'kdSadar' => $form['kode-kesadaran'], ...$metrics,
             'kdStatusPulang' => $referral === null ? '3' : '4',
             'tglPulang' => $this->apiDate($form['tglPulang']), 'kdDokter' => $form['kode-tenaga-medis'],
-            'kdDiag1' => $form['kode-diagnosa-1'], 'kdDiag2' => $form['kode-diagnosa-2'] ?? null, 'kdDiag3' => $form['kode-diagnosa-3'] ?? null,
+            'kdDiag1' => $form['kode-diagnosa-1'],
+            'kdDiag2' => blank($form['kode-diagnosa-2'] ?? null) ? null : $form['kode-diagnosa-2'],
+            'kdDiag3' => blank($form['kode-diagnosa-3'] ?? null) ? null : $form['kode-diagnosa-3'],
             'kdPoliRujukInternal' => null, 'rujukLanjut' => $routing['payload'],
             'kdTacc' => $tacc, 'alasanTacc' => $reason,
             'anamnesa' => $form['anamnesa'] ?? '', 'alergiMakan' => $form['kode-alergi-makanan'],
@@ -139,8 +142,8 @@ class SavePcareBridging
             'nmStatusPulang' => $referral === null ? 'Berobat Jalan' : 'Rujuk Lanjut', 'tglPulang' => $form['tglPulang'],
             'kdDokter' => $visit['kdDokter'], 'nmDokter' => $form['tenaga-medis'],
             'kdDiag1' => $visit['kdDiag1'], 'nmDiag1' => $form['diagnosa-1'],
-            'kdDiag2' => $visit['kdDiag2'], 'nmDiag2' => $form['diagnosa-2'] ?? null,
-            'kdDiag3' => $visit['kdDiag3'], 'nmDiag3' => $form['diagnosa-3'] ?? null,
+            'kdDiag2' => $form['kode-diagnosa-2'] ?? null, 'nmDiag2' => $form['diagnosa-2'] ?? null,
+            'kdDiag3' => $form['kode-diagnosa-3'] ?? null, 'nmDiag3' => $form['diagnosa-3'] ?? null,
             'anamnesa' => $visit['anamnesa'], 'KdAlergiMakanan' => $visit['alergiMakan'], 'NmAlergiMakanan' => $form['alergi-makanan'],
             'KdAlergiUdara' => $visit['alergiUdara'], 'NmAlergiUdara' => $form['alergi-udara'],
             'KdAlergiObat' => $visit['alergiObat'], 'NmAlergiObat' => $form['alergi-obat'],
@@ -214,6 +217,17 @@ class SavePcareBridging
 
     private function handle(array $identity, array $registration, array $registrationRow, ?array $visit, ?string $table, array $visitRow): string
     {
+        $lock = Cache::lock('pcare-bridging:'.$identity['no_rawat'], 720);
+        $result = $lock->get(fn (): string => $this->save($identity, $registration, $registrationRow, $visit, $table, $visitRow));
+        if ($result === false) {
+            $this->fail('No. Rawat ini sedang diproses. Tunggu proses selesai sebelum mencoba lagi.');
+        }
+
+        return $result;
+    }
+
+    private function save(array $identity, array $registration, array $registrationRow, ?array $visit, ?string $table, array $visitRow): string
+    {
         $db = DB::connection('khanza');
         $noRawat = $identity['no_rawat'];
         $existing = $db->table('pcare_pendaftaran')->where('no_rawat', $noRawat)->first();
@@ -234,7 +248,7 @@ class SavePcareBridging
         } elseif ($visitExists) {
             $this->fail('Kunjungan PCare sudah tercatat. Cocokkan pendaftarannya sebelum mengirim ulang.');
         } else {
-            $this->send('pendaftaran', $noRawat, $registration, function (string $number) use ($db, $identity, $registrationRow): void {
+            $this->send('pendaftaran', $registration, function (string $number) use ($db, $identity, $registrationRow): void {
                 $db->transaction(function () use ($db, $identity, $registrationRow, $number): void {
                     $record = $db->table('pcare_pendaftaran')->where('no_rawat', $identity['no_rawat'])->lockForUpdate()->first();
                     if ($record?->status === 'Terkirim') {
@@ -260,7 +274,7 @@ class SavePcareBridging
         }
 
         try {
-            $this->send('kunjungan', $noRawat, $visit, function (string $number) use ($db, $identity, $table, $visitRow): void {
+            $this->send('kunjungan', $visit, function (string $number) use ($db, $identity, $table, $visitRow): void {
                 $db->transaction(function () use ($db, $identity, $table, $visitRow, $number): void {
                     foreach (['pcare_kunjungan_umum', 'pcare_rujuk_subspesialis', 'pcare_rujuk_khusus'] as $historyTable) {
                         $existing = $db->table($historyTable)->where('no_rawat', $identity['no_rawat'])->lockForUpdate()->value('noKunjungan');
@@ -278,55 +292,37 @@ class SavePcareBridging
                 });
             });
         } catch (ValidationException $failure) {
+            if (isset($failure->errors()['pcareResponse'])) {
+                throw $failure;
+            }
             $this->fail('Pendaftaran PCare sudah tercatat. '.$failure->getMessage());
         }
 
         return $table === 'pcare_kunjungan_umum' ? 'Kunjungan PCare tersimpan.' : 'Rujukan PCare tersimpan.';
     }
 
-    private function send(string $endpoint, string $key, array $payload, callable $persist): void
+    private function send(string $endpoint, array $payload, callable $persist): void
     {
         try {
             $this->pcare->ensureConfigured();
         } catch (Throwable) {
             $this->fail('Konfigurasi PCare belum siap. Periksa Base URL dan kredensial Bridging.');
         }
-        $reference = (string) Uuid::uuid5(Uuid::NAMESPACE_URL, 'simrs-cppt-pcare|'.$endpoint.'|'.$key);
-        $journal = DB::table('bridging_logs')->where('reference', $reference);
-        $claimed = $journal->insertOrIgnore([
+        $reference = (string) Str::uuid();
+        $log = [
             'reference' => $reference, 'user_id' => auth()->id(), 'client_ip' => request()->ip(), 'service' => 'PCare',
             'operation' => 'CPPT '.$endpoint, 'method' => 'POST', 'url' => '{base-url}/'.$endpoint,
-            'headers' => '{}', 'outcome' => 'pending', 'duration_ms' => 0, 'created_at' => now(),
-        ]);
-        if (! $claimed) {
-            $claimed = DB::transaction(function () use ($journal, $endpoint): bool {
-                $previous = (clone $journal)->where('outcome', 'rejected')->lockForUpdate()->first();
-                if ($previous === null) {
-                    return false;
-                }
-                $archive = (array) $previous;
-                unset($archive['id']);
-                $archive['reference'] = (string) Uuid::uuid4();
-                DB::table('bridging_logs')->insert($archive);
-                $journal->update([
-                    'outcome' => 'pending', 'user_id' => auth()->id(), 'client_ip' => request()->ip(),
-                    'url' => '{base-url}/'.$endpoint, 'headers' => '{}', 'payload' => null,
-                    'response' => null, 'http_status' => null, 'bpjs_code' => null, 'duration_ms' => 0, 'created_at' => now(),
-                ]);
-
-                return true;
-            });
-        }
+            'headers' => '{}', 'created_at' => now(),
+        ];
         $stage = ucfirst($endpoint);
-        if (! $claimed) {
-            $this->fail($stage.' sudah diproses atau hasil sebelumnya belum pasti. Cocokkan data Khanza dan PCare sebelum mengulang. Ref. '.$reference);
-        }
 
         $started = hrtime(true);
         $result = [];
         $outcome = 'uncertain';
         try {
-            $result = $this->pcare->postBridging($endpoint, $payload, fn (array $trace) => $journal->update($trace));
+            $result = $this->pcare->postBridging($endpoint, $payload, function (array $trace) use (&$log): void {
+                $log = array_replace($log, $trace);
+            });
             $identifier = $result['identifier'];
             if ($result['state'] === 'duplicate' && $endpoint === 'pendaftaran') {
                 $identifier = $this->pcare->findBridgingRegistration($payload['noKartu'], $payload['kdPoli'], $payload['tglDaftar']);
@@ -338,13 +334,20 @@ class SavePcareBridging
                 $outcome = 'rejected';
             }
         } catch (Throwable) {
-            // Keep the claim closed when the remote result or the local write cannot be confirmed.
+            // The remote result or the local write could not be confirmed.
         } finally {
-            $journal->update([
-                'outcome' => $outcome, 'duration_ms' => (int) ((hrtime(true) - $started) / 1_000_000),
-            ]);
+            try {
+                DB::table('bridging_logs')->insert($log + [
+                    'outcome' => $outcome, 'duration_ms' => (int) ((hrtime(true) - $started) / 1_000_000),
+                ]);
+            } catch (Throwable) {
+                // A logging failure must not overwrite the outcome of the PCare operation.
+            }
         }
         if ($outcome === 'rejected') {
+            if (filled($result['validation_message'] ?? null)) {
+                throw ValidationException::withMessages(['pcareResponse' => $result['validation_message']]);
+            }
             $code = $result['bpjs_code'] ?? $result['http_status'] ?? null;
             $this->fail($stage.' ditolak PCare'.($code ? ' (kode '.$code.')' : '').'. Periksa data dan konfigurasi sebelum mencoba lagi. Ref. '.$reference);
         }

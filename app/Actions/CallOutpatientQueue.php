@@ -121,13 +121,19 @@ class CallOutpatientQueue
     {
         $db = DB::connection('khanza');
         $today = now('Asia/Jakarta')->toDateString();
-        $recent = $db->table('outpatient_queue_calls as call')
-            ->join('reg_periksa as visit', 'visit.no_rawat', '=', 'call.no_rawat')
+        $calls = $db->table('outpatient_queue_calls')->where('queue_date', $today)->where('status', '<>', 'skip')
+            ->orderByDesc('called_at')->orderByDesc('no_rawat')->limit(8)->pluck('called_at', 'no_rawat');
+        $details = $db->table('reg_periksa as visit')
             ->join('pasien as patient', 'patient.no_rkm_medis', '=', 'visit.no_rkm_medis')
             ->leftJoin('poliklinik as clinic', 'clinic.kd_poli', '=', 'visit.kd_poli')
-            ->where('call.queue_date', $today)->where('call.status', '<>', 'skip')
-            ->orderByDesc('call.called_at')->orderByDesc('call.no_rawat')->limit(8)
-            ->get(['visit.no_reg as number', 'patient.nm_pasien as patient', 'clinic.nm_poli as clinic', 'call.called_at']);
+            ->whereIn('visit.no_rawat', $calls->keys())
+            ->get(['visit.no_rawat', 'visit.no_reg as number', 'patient.nm_pasien as patient', 'clinic.nm_poli as clinic'])
+            ->keyBy('no_rawat');
+        $recent = $calls->filter(fn (string $time, string $visit): bool => $details->has($visit))
+            ->map(fn (string $time, string $visit): array => [
+                'number' => $details[$visit]->number, 'patient' => $details[$visit]->patient,
+                'clinic' => $details[$visit]->clinic, 'called_at' => $time,
+            ])->values();
         $clinics = $db->table('antripoli as queue')
             ->leftJoin('poliklinik as clinic', 'clinic.kd_poli', '=', 'queue.kd_poli')
             ->where('queue.tanggal', $today)->orderBy('clinic.nm_poli')

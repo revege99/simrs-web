@@ -168,7 +168,7 @@ test('NIK lookup uses its own endpoint and logs failure without leaking upstream
     Http::assertSentCount(1);
     Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/peserta/nik/0000000000000001'));
     $this->assertDatabaseHas('bridging_logs', ['http_status' => 404, 'bpjs_code' => 404, 'outcome' => 'http_error']);
-    $this->get(route('menu.show', 'log-bridging'))->assertSee('Siapkan untuk Postman')->assertDontSee('upstream-sensitive');
+    $this->get(route('menu.show', 'log-bridging'))->assertSee('Siapkan untuk Postman')->assertSee('upstream-sensitive');
     $entry = DB::table('bridging_logs')->first();
     $this->freezeTime();
     $timestamp = (string) now()->timestamp;

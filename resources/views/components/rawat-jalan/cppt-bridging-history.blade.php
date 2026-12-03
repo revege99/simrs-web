@@ -120,7 +120,6 @@
                     :special-referral-options="$this->specialReferralOptions" :blood-disorder-options="$this->bloodDisorderOptions" />
             </div>
             <footer class="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-workspace-line px-4 py-2 dark:border-zinc-700">
-                <flux:error name="pcareSave" class="me-auto" />
                 <flux:button type="submit" form="cppt-bridging-save" size="xs" icon="check" variant="primary"
                     wire:loading.attr="disabled" wire:target="savePcareBridging" :disabled="!$this->canSavePcareBridging"
                     class="enabled:cursor-pointer">

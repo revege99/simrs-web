@@ -2,6 +2,7 @@
 
 namespace App\Actions;
 
+use App\Support\BridgingLogDetail;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Crypt;
@@ -22,11 +23,7 @@ class PcareClient
             'reference' => $reference, 'user_id' => $userId, 'client_ip' => $clientIp,
             'service' => 'PCare', 'operation' => 'Cek Peserta', 'method' => 'GET',
             'url' => '{base-url}/'.$path.'{nomor}',
-            'headers' => json_encode([
-                'X-cons-id' => '[disamarkan]', 'X-timestamp' => $timestamp, 'X-signature' => '[disamarkan]',
-                'X-authorization' => '[disamarkan]', 'user_key' => '[disamarkan]',
-                'Accept' => 'application/json', 'Content-Type' => 'application/json',
-            ], JSON_THROW_ON_ERROR),
+            'headers' => '{}', 'response' => null,
             'payload' => null, 'http_status' => null, 'bpjs_code' => null, 'outcome' => 'configuration_error',
         ];
         $participant = null;
@@ -36,10 +33,13 @@ class PcareClient
             if ($settings !== null) {
                 $base = rtrim($settings['pcare_url'], '/');
                 $log['url'] = $base.'/'.$path.'{nomor}';
-                $response = Http::withHeaders($this->headers($settings, $timestamp))
+                $headers = $this->headers($settings, $timestamp);
+                $log['headers'] = BridgingLogDetail::seal($headers);
+                $response = Http::withHeaders($headers)
                     ->withoutRedirecting()->connectTimeout(5)->timeout(12)
                     ->get($base.'/'.$path.rawurlencode($number));
                 $log['http_status'] = $response->status();
+                $log['response'] = BridgingLogDetail::response($response);
                 $code = $response->json('metaData.code') ?? $response->json('metadata.code');
                 $log['bpjs_code'] = preg_match('/^[0-9]{1,3}$/', (string) (is_scalar($code) ? $code : '')) ? (int) $code : null;
                 $log['outcome'] = $response->successful() ? 'bpjs_error' : 'http_error';
@@ -141,13 +141,10 @@ class PcareClient
         $timestamp = (string) now()->timestamp;
         $headers = $this->headers($settings, $timestamp);
         $headers['Content-Type'] = 'text/plain';
-        $url = $this->pcareRoot($settings['pcare_url']).'/'.$endpoint;
-        $safeHeaders = array_fill_keys(array_keys($headers), '[disamarkan]');
-        foreach (['X-timestamp', 'Accept', 'Content-Type'] as $name) {
-            $safeHeaders[$name] = $headers[$name];
-        }
-        $trace(['url' => $url, 'headers' => json_encode($safeHeaders, JSON_THROW_ON_ERROR),
-            'payload' => json_encode($this->safeBridgingPayload($payload), JSON_THROW_ON_ERROR)]);
+        $path = $endpoint === 'kunjungan' ? 'kunjungan/V1' : $endpoint;
+        $url = $this->pcareRoot($settings['pcare_url']).'/'.$path;
+        $trace(['url' => $url, 'headers' => BridgingLogDetail::seal($headers),
+            'payload' => BridgingLogDetail::seal($payload)]);
         $response = Http::withHeaders($headers)->withoutRedirecting()->connectTimeout(5)->timeout(30)
             ->withBody(json_encode($payload, JSON_THROW_ON_ERROR), 'text/plain')
             ->post($url);
@@ -155,15 +152,10 @@ class PcareClient
         $code = (int) ($metadata['code'] ?? 0);
         $body = $response->json('response');
         $field = $endpoint === 'pendaftaran' ? 'noUrut' : 'noKunjungan';
-        $message = strtoupper(trim((string) ($metadata['message'] ?? '')));
         $trace([
             'http_status' => $response->status(),
             'bpjs_code' => $code > 0 && $code < 1000 ? $code : null,
-            'response' => json_encode([
-                'metaData' => ['code' => $code ?: null, 'message' => in_array($message, ['CREATED', 'OK', 'NO_CONTENT'], true)
-                    ? $message : ($message === '' ? null : '[disamarkan]')],
-                'response' => $body === null ? null : '[disamarkan]',
-            ], JSON_THROW_ON_ERROR),
+            'response' => BridgingLogDetail::response($response),
         ]);
         if ($response->successful() && $code === 201 && is_string($body)) {
             $body = app(BpjsResponseDecoder::class)->decode($body, $settings['consumer_id'].$settings['secret_key'].$timestamp);
@@ -171,6 +163,7 @@ class PcareClient
         $entries = is_array($body) && array_is_list($body) ? $body : [$body];
         $identifier = null;
         $message = (string) ($metadata['message'] ?? '');
+        $validationMessages = [];
         foreach ($entries as $entry) {
             if (! is_array($entry)) {
                 continue;
@@ -178,24 +171,28 @@ class PcareClient
             $identifier ??= $entry[$field] ?? (($entry['field'] ?? null) === $field ? ($entry['message'] ?? null) : null);
             if (is_string($entry['message'] ?? null)) {
                 $message .= ' '.$entry['message'];
+                if (is_string($entry['field'] ?? null) && filled($entry['field'])) {
+                    $feedback = trim(str_replace(['<', '>'], '', strip_tags($entry['message'])));
+                    if ($feedback !== '') {
+                        $validationMessages[] = Str::limit($feedback, 160);
+                    }
+                }
             }
         }
         $identifier = is_string($identifier) || is_int($identifier) ? trim((string) $identifier) : '';
         $confirmed = $response->successful() && $code === 201 && self::validBridgingIdentifier($field, $identifier);
-        if ($confirmed) {
-            $trace(['response' => json_encode([
-                'metaData' => ['code' => 201, 'message' => 'CREATED'],
-                'response' => ['field' => $field, 'message' => '[disamarkan]'],
-            ], JSON_THROW_ON_ERROR)]);
-        }
         $duplicate = in_array(409, [$response->status(), $code], true)
             || preg_match('/sudah\s+(?:pernah\s+)?(?:terdaftar|didaftar|mendaftar|ada)|already\s+(?:registered|exists)/i', $message);
-        $rejected = in_array($response->status(), [400, 401, 403, 404, 422, 429], true)
+        $hasValidationFeedback = $validationMessages !== [] && (
+            in_array($response->status(), [400, 412, 422], true) || in_array($code, [400, 412, 422], true)
+        );
+        $rejected = $hasValidationFeedback || in_array($response->status(), [400, 401, 403, 404, 422, 429], true)
             || ($response->successful() && in_array($code, [400, 401, 403, 404, 422, 429], true));
 
         return [
             'state' => match (true) {
                 $confirmed => 'success',
+                $hasValidationFeedback => 'rejected',
                 (bool) $duplicate => 'duplicate',
                 $rejected => 'rejected',
                 default => 'uncertain',
@@ -203,20 +200,8 @@ class PcareClient
             'identifier' => $confirmed ? $identifier : null,
             'http_status' => $response->status(),
             'bpjs_code' => $code > 0 && $code < 1000 ? $code : null,
+            'validation_message' => $hasValidationFeedback ? implode(' · ', array_slice(array_unique($validationMessages), 0, 4)) : null,
         ];
-    }
-
-    private function safeBridgingPayload(array $payload): array
-    {
-        foreach ($payload as $key => $value) {
-            if (is_array($value)) {
-                $payload[$key] = $this->safeBridgingPayload($value);
-            } elseif ($value !== null && ! in_array($key, ['tglDaftar', 'tglPulang', 'tglEstRujuk', 'kunjSakit', 'kdTkp', 'rujukBalik', 'kdStatusPulang'], true)) {
-                $payload[$key] = '[disamarkan]';
-            }
-        }
-
-        return $payload;
     }
 
     public function findBridgingRegistration(string $card, string $poli, string $date): ?string

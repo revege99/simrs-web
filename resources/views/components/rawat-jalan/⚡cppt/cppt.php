@@ -423,7 +423,6 @@ new class extends Component
             'specialReferralCode', 'specialReferralProviders', 'specialReferralProvider',
             'bloodDisorderCode', 'bloodDisorderSubspecialist', 'bloodDisorderProviders', 'bloodDisorderProvider']);
         $this->resetValidation(['referralReference', 'referralFacility', 'referralProvider', 'referralDate', 'specialReferralProvider', 'bloodDisorderProvider']);
-        $this->resetValidation('pcareSave');
     }
 
     #[Computed]
@@ -436,21 +435,20 @@ new class extends Component
     {
         abort_unless($this->section === 'bridging' && $this->bridgingFormOpen, 404);
         abort_unless($this->canSavePcareBridging, 403);
-        $this->resetValidation('pcareSave');
         $visit = $this->visit;
         if ($visit->stts === 'Batal') {
-            $this->addError('pcareSave', 'Registrasi yang dibatalkan tidak dapat dikirim ke PCare.');
+            $this->toastBridgingFailure('Registrasi yang dibatalkan tidak dapat dikirim ke PCare.');
 
             return;
         }
         $card = (string) ($this->bridgingParticipant['card'] ?? '');
         if ($card === '' || $card !== trim((string) $visit->no_peserta)) {
-            $this->addError('pcareSave', 'Nomor kartu belum terverifikasi atau sudah berubah. Buka ulang Data Bridging.');
+            $this->toastBridgingFailure('Nomor kartu belum terverifikasi atau sudah berubah. Buka ulang Data Bridging.');
 
             return;
         }
         if ($withVisit && ! in_array($tacc, ['', '-1', '1', '2', '3', '4'], true)) {
-            $this->addError('pcareSave', 'Pilihan TACC tidak valid.');
+            $this->toastBridgingFailure('Pilihan TACC tidak valid.');
 
             return;
         }
@@ -465,7 +463,8 @@ new class extends Component
                 $subspecialist = ['code' => $this->bloodDisorderSubspecialist, 'name' => self::BLOOD_DISORDER_SUBSPECIALISTS[$this->bloodDisorderSubspecialist]];
             }
         }
-        $result = $writer->submit($input, [
+        try {
+            $result = $writer->submit($input, [
             'identity' => ['no_rawat' => $this->visitNumber, 'no_rkm_medis' => $visit->no_rkm_medis, 'nm_pasien' => $visit->nm_pasien],
             'card' => $card,
             'provider' => (string) ($this->bridgingParticipant['provider'] ?? ''),
@@ -480,12 +479,22 @@ new class extends Component
                 'subspesialis' => $this->referralProvider, 'khusus' => $this->specialReferralProvider,
                 'thalassemia-hemofilia' => $this->bloodDisorderProvider, default => null,
             },
-        ], $withVisit, $referral, $tacc === '' ? -1 : (int) $tacc, $reason);
+            ], $withVisit, $referral, $tacc === '' ? -1 : (int) $tacc, $reason);
+        } catch (ValidationException $failure) {
+            $this->toastBridgingFailure($failure->validator->errors()->first());
+
+            return;
+        }
         unset($this->bridgingHistory, $this->bridgingOverview);
         $this->resetPage('bridgingPage');
         $this->modal('cppt-bridging-data')->close();
         $this->closeBridgingForm();
-        Flux::toast(heading: $result, variant: 'success');
+        Flux::toast(text: $result, variant: 'success');
+    }
+
+    private function toastBridgingFailure(string $message): void
+    {
+        Flux::toast(heading: 'Bridging belum tersimpan', text: $message, variant: 'danger');
     }
 
     public function loadReferralSpecialists(PcareClient $pcare): void
