@@ -77,6 +77,12 @@ new class extends Component
     public ?array $referralFacilities = null;
 
     #[Locked]
+    public array $dischargeStatuses = [];
+
+    #[Locked]
+    public ?string $dischargeStatusCare = null;
+
+    #[Locked]
     public ?array $referralFacility = null;
 
     #[Locked]
@@ -489,7 +495,7 @@ new class extends Component
         $this->bridgingFormOpen = false;
         $this->reset(['editingBridgingVisit', 'bridgingParticipant', 'bridgingParticipantNotice', 'referralSpecialists',
             'referralSpecialist', 'referralSubspecialists', 'referralSubspecialist',
-            'referralFacilities', 'referralFacility', 'referralProvider', 'referralProviders', 'referralDate',
+            'referralFacilities', 'referralFacility', 'referralProvider', 'referralProviders', 'referralDate', 'dischargeStatuses', 'dischargeStatusCare',
             'specialReferralCode', 'specialReferralProviders', 'specialReferralProvider',
             'bloodDisorderCode', 'bloodDisorderSubspecialist', 'bloodDisorderProviders', 'bloodDisorderProvider']);
         $this->resetValidation(['referralReference', 'referralFacility', 'referralProvider', 'referralDate', 'specialReferralProvider', 'bloodDisorderProvider']);
@@ -587,6 +593,8 @@ new class extends Component
             'poliCode' => $prefill['poli']->kd_poli_pcare ?? '',
             'poliName' => $prefill['poli']->nm_poli_pcare ?? '',
             'complaint' => $prefill['fullComplaint'],
+            'dischargeStatus' => $this->dischargeStatusCare === ($input['kdTkp'] ?? ($edit === null ? null : '10'))
+                ? collect($this->dischargeStatuses)->firstWhere('code', $input['kode-status-pulang'] ?? null) : null,
             'referralDate' => $this->referralDate,
             'kind' => $kind,
             'subspecialist' => $subspecialist,
@@ -659,6 +667,31 @@ new class extends Component
         } catch (Throwable) {
             $this->addError('referralFacility', 'Referensi sarana belum dapat diambil dari PCare.');
         }
+    }
+
+    public function openDischargeStatuses(string $care, PcareClient $pcare): void
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen && $this->canSavePcareBridging, 403);
+        abort_unless(in_array($care, ['10', '20', '50'], true), 422);
+        $this->resetValidation('dischargeStatus');
+        $this->dischargeStatuses = [];
+        $this->dischargeStatusCare = $care;
+        try {
+            $this->dischargeStatuses = $pcare->dischargeStatusReferences($care === '20');
+        } catch (Throwable) {
+            $this->addError('dischargeStatus', 'Referensi status pulang belum dapat diambil dari PCare.');
+        }
+
+        $this->modal('cppt-referral-discharge')->show();
+    }
+
+    public function chooseDischargeStatus(int $index): void
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen && $this->canSavePcareBridging
+            && isset($this->dischargeStatuses[$index]), 403);
+
+        $this->dispatch('cppt-discharge-status-selected', status: $this->dischargeStatuses[$index]);
+        $this->modal('cppt-referral-discharge')->close();
     }
 
     public function chooseReferralFacility(int $index): void

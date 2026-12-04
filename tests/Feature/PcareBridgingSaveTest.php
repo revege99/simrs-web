@@ -128,6 +128,53 @@ test('editing existing PCare history sends a PUT and updates Khanza only after a
     ['khusus', 'pcare_rujuk_khusus', 'HDL'],
 ]);
 
+test('changing a referral discharge to outpatient moves the visit only after PCare approves', function (string $referral, string $table) {
+    $url = 'https://pcare.example.test/pcare-rest/kunjungan/V1';
+    Http::preventStrayRequests();
+    Http::fake([$url => Http::sequence()
+        ->push(['metaData' => ['code' => 422]], 422)
+        ->push(['metaData' => ['code' => 200]])]);
+    $context = bridgingWriteContext();
+    $context['dischargeStatus'] = ['code' => '3', 'name' => 'Berobat Jalan'];
+    if ($referral === 'khusus') {
+        $context['kind']['code'] = 'HDL';
+        $context['subspecialist'] = null;
+    }
+    $source = $context['identity'] + [
+        'noKunjungan' => 'K-01', 'noKartu' => $context['card'], 'tglDaftar' => '2026-11-28',
+        'kdStatusPulang' => '4', 'nmStatusPulang' => 'Rujuk Vertikal',
+    ];
+    $db = DB::connection('khanza');
+    $db->table($table)->insert($source);
+    $db->table('pcare_pendaftaran')->insert(['no_rawat' => $source['no_rawat'], 'kdPoli' => '001', 'nmPoli' => 'Umum']);
+    $edit = ['table' => $table, 'number' => 'K-01', 'date' => '2026-11-28', 'statusCode' => '4'];
+    $submit = fn () => app(SavePcareBridging::class)->submit(bridgingWriteInput(), $context, true, $referral, -1, '', $edit);
+
+    expect($submit)->toThrow(ValidationException::class);
+    $this->assertDatabaseHas($table, $source, 'khanza');
+    $this->assertDatabaseCount('pcare_kunjungan_umum', 0, 'khanza');
+
+    expect($submit())->toBe('Rujukan PCare dibatalkan dan kunjungan umum tersimpan.');
+    $this->assertDatabaseCount($table, 0, 'khanza');
+    $this->assertDatabaseHas('pcare_kunjungan_umum', array_replace($source, [
+        'kdStatusPulang' => '3', 'nmStatusPulang' => 'Berobat Jalan', 'kdPoli' => '001', 'status' => 'Terkirim',
+    ]), 'khanza');
+    $this->assertDatabaseCount('pcare_pendaftaran', 1, 'khanza');
+    Http::assertSentCount(2);
+    Http::assertSent(function (Request $request) use ($url, $referral): bool {
+        $payload = json_decode($request->body(), true);
+        $routingMatches = $referral === 'subspesialis'
+            ? $payload['rujukLanjut']['subSpesialis']['kdSubSpesialis1'] === '8'
+            : $payload['rujukLanjut']['khusus']['kdKhusus'] === 'HDL';
+
+        return $request->method() === 'PUT' && $request->url() === $url
+            && $payload['noKunjungan'] === 'K-01' && $payload['kdStatusPulang'] === '3' && $routingMatches;
+    });
+})->with([
+    ['subspesialis', 'pcare_rujuk_subspesialis'],
+    ['khusus', 'pcare_rujuk_khusus'],
+]);
+
 test('PCare records registration only and later resumes with one visit POST', function () {
     Http::preventStrayRequests();
     Http::fake([

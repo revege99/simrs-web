@@ -95,6 +95,19 @@ test('PCare retrieves referral facilities and providers from the configured base
     Http::assertSentCount(2);
 });
 
+test('PCare requests discharge statuses for the selected care type', function (bool $inpatient, string $parameter) {
+    $this->freezeTime();
+    $url = 'https://pcare.example.test/pcare-rest/statuspulang/rawatInap/'.$parameter;
+    $this->mock(BpjsResponseDecoder::class)->shouldReceive('decode')->once()
+        ->andReturn(['list' => [['kdStatusPulang' => '1', 'nmStatusPulang' => 'Pulang Membaik']]]);
+    Http::fake([$url => Http::response(['metaData' => ['code' => 200], 'response' => 'statuses'])]);
+
+    expect(app(PcareClient::class)->dischargeStatusReferences($inpatient))
+        ->toBe([['code' => '1', 'name' => 'Pulang Membaik']]);
+    Http::assertSent(fn (Request $request): bool => $request->method() === 'GET' && $request->url() === $url
+        && $request->hasHeader('Content-Type', 'application/json; charset=utf-8'));
+})->with([[true, 'true'], [false, 'false']]);
+
 test('PCare special referral sends the selected code card and estimated date', function () {
     $this->freezeTime();
     $key = '1234fixture-secret'.now()->timestamp;

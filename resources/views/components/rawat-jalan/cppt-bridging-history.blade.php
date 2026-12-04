@@ -173,7 +173,11 @@
     @if ($pendingBridgingEdit !== null && $editingBridgingVisit !== null)
         <x-action-confirmation heading-id="cppt-bridging-edit-confirmation-title" heading="Konfirmasi perubahan"
             confirm-label="Ya, ganti" confirm-action="confirmPcareBridgingEdit" cancel-action="cancelPcareBridgingEdit">
-            Apakah Anda yakin ingin mengubah kunjungan PCare <strong>{{ $editingBridgingVisit['number'] }}</strong>?
+            @if ($editingBridgingVisit['referral'] !== null && ($pendingBridgingEdit['input']['kode-status-pulang'] ?? null) === '3')
+                Batalkan rujukan untuk kunjungan PCare <strong>{{ $editingBridgingVisit['number'] }}</strong> dan simpan sebagai kunjungan umum?
+            @else
+                Apakah Anda yakin ingin mengubah kunjungan PCare <strong>{{ $editingBridgingVisit['number'] }}</strong>?
+            @endif
         </x-action-confirmation>
     @endif
 </flux:modal>

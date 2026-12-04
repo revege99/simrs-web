@@ -1,11 +1,13 @@
 @foreach ([
     'facility' => ['Pilih Sarana PCare', $referralFacilities, 'chooseReferralFacility', 'loadReferralFacilities', 'referralFacility'],
+    'discharge' => ['Pilih Status Pulang PCare', $dischargeStatuses, 'chooseDischargeStatus', 'openDischargeStatuses', 'dischargeStatus'],
     'provider' => ['Pilih PPK Rujukan PCare', $referralProviders, 'chooseReferralProvider', 'loadReferralProviders', 'referralProvider'],
     'special' => ['Pilih Rujukan Khusus Layanan Prioritas', $specialReferralProviders, 'chooseSpecialReferralProvider', 'loadSpecialReferralProviders', 'specialReferralProvider'],
     'blood-disorder' => ['Pilih Rujukan Khusus Thalasemia dan Hemofilia', $bloodDisorderProviders, 'chooseSpecialReferralProvider', 'loadSpecialReferralProviders', 'bloodDisorderProvider'],
 ] as $picker => [$title, $rows, $choose, $load, $error])
+    @php($simplePicker = in_array($picker, ['facility', 'discharge'], true))
     <flux:modal :name="'cppt-referral-'.$picker" :aria-labelledby="'cppt-referral-'.$picker.'-heading'"
-        :class="$picker === 'facility' ? 'w-full max-w-lg' : 'w-full max-w-5xl!'">
+        :class="$simplePicker ? 'w-full max-w-lg' : 'w-full max-w-5xl!'">
         <div class="compact-form space-y-3" x-data="{ query: '', loading: false }">
             <flux:heading :id="'cppt-referral-'.$picker.'-heading'">{{ $title }}</flux:heading>
             @if ($picker === 'provider')
@@ -56,13 +58,15 @@
                     </form>
                     <flux:error name="referralDate" />
                 </div>
-            @else
+            @elseif ($picker === 'facility')
                 <flux:input type="search" x-model="query" autofocus aria-label="Cari sarana" placeholder="Cari kode atau nama sarana"
                     x-on:input.debounce.1500ms="
                         if (!$el.closest('dialog')?.open || !query.trim() || loading || $wire.referralFacilities !== null) return;
                         loading = true;
                         try { await $wire.loadReferralFacilities(); } finally { loading = false; }
                     " />
+            @else
+                <flux:input type="search" x-model="query" autofocus aria-label="Cari status pulang" placeholder="Cari kode atau nama status pulang" />
             @endif
 
             <flux:error :name="$error" />
@@ -72,11 +76,11 @@
                 <p role="status" class="text-compact-table">Tidak ada hasil dari PCare.</p>
             @elseif ($rows !== null)
                 @php($terms = array_map(fn (array $row) => mb_strtolower($row['code'].' '.$row['name']), $rows))
-                @if ($picker !== 'facility')
+                @unless ($simplePicker)
                     <div aria-hidden="true" class="hidden grid-cols-[5rem_minmax(0,1.1fr)_3rem_minmax(0,.75fr)_minmax(0,1.6fr)] gap-3 px-3 py-1 text-compact-table font-semibold md:grid">
                         <span>Kode</span><span>PPK Rujukan</span><span>Kelas</span><span>Cabang</span><span>Jadwal</span>
                     </div>
-                @endif
+                @endunless
                 <ul aria-label="Hasil pencarian" wire:loading.remove wire:target="{{ $load }}"
                     class="max-h-[45dvh] divide-y divide-workspace-line overflow-auto rounded-md border border-workspace-line dark:divide-zinc-700 dark:border-zinc-700">
                     @foreach ($rows as $index => $row)
@@ -86,16 +90,16 @@
                                 wire:loading.attr="disabled" wire:target="{{ $choose }}"
                                 @class([
                                     'w-full gap-3 px-3 py-1.5 text-left text-compact-table enabled:cursor-pointer hover:bg-teal-50 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-teal-700 dark:hover:bg-teal-950',
-                                    'grid grid-cols-[5rem_minmax(0,1fr)] items-start md:grid-cols-[5rem_minmax(0,1.1fr)_3rem_minmax(0,.75fr)_minmax(0,1.6fr)]' => $picker !== 'facility',
-                                    'flex items-center' => $picker === 'facility',
+                                    'grid grid-cols-[5rem_minmax(0,1fr)] items-start md:grid-cols-[5rem_minmax(0,1.1fr)_3rem_minmax(0,.75fr)_minmax(0,1.6fr)]' => ! $simplePicker,
+                                    'flex items-center' => $simplePicker,
                                 ])>
                                 <span class="w-20 shrink-0 font-semibold">{{ $row['code'] }}</span>
                                 <span>{{ $row['name'] }}</span>
-                                @if ($picker !== 'facility')
+                                @unless ($simplePicker)
                                     <span><span class="font-semibold md:sr-only">Kelas </span>{{ $row['class'] ?: '—' }}</span>
                                     <span><span class="font-semibold md:sr-only">Cabang </span>{{ $row['branch'] ?: '—' }}</span>
                                     <span class="col-span-2 whitespace-pre-line md:col-span-1"><span class="font-semibold md:sr-only">Jadwal </span>{{ $row['schedule'] ?: '—' }}</span>
-                                @endif
+                                @endunless
                             </button>
                         </li>
                     @endforeach

@@ -4,6 +4,8 @@
     x-data="{
         editing: @js($edit !== null),
         visitEnabled: true,
+        care: '10',
+        dischargeStatus: null,
         referralEnabled: @js(filled($prefill['referral'] ?? null)),
         referralType: @js($prefill['referral'] ?? ''),
         taccCode: @js($prefill['taccCode'] ?? ''),
@@ -15,6 +17,7 @@
             return [this.diagnosisCode.trim(), this.diagnosisName.trim()].filter(Boolean).join(' - ');
         },
     }"
+    x-on:cppt-discharge-status-selected.window="dischargeStatus = $event.detail.status"
     x-effect="if (!visitEnabled) referralEnabled = false; if (!referralEnabled) referralType = ''"
     x-on:submit.prevent="
         const input = Object.fromEntries(new FormData($el));
@@ -52,7 +55,7 @@
                 </flux:select>
             </x-cppt-bridging-field>
             <x-cppt-bridging-field label="Perawatan">
-                <flux:select id="pcare-perawatan" name="kdTkp" :disabled="$edit !== null">
+                <flux:select id="pcare-perawatan" name="kdTkp" x-model="care" x-on:change="dischargeStatus = null" :disabled="$edit !== null">
                     <option value="10">10. Rawat Jalan</option>
                     <option value="20">20. Rawat Inap</option>
                     <option value="50">50. Promotif Preventif</option>
@@ -118,13 +121,13 @@
                         @php($field = \Illuminate\Support\Str::slug($label))
                         @php($id = 'pcare-'.$field)
                         @php([$code, $name] = $prefill['visitFields'][$label])
-                        <x-cppt-bridging-field :label="$label" picker class="[&>label]:w-28">
+                        <x-cppt-bridging-field :label="$label" :picker="$label !== 'Status Pulang'" class="[&>label]:w-28">
                             @if ($code !== null)
                                 @if ($label === 'Diagnosa 1')
                                     <flux:input aria-label="Kode Diagnosa 1" name="kode-diagnosa-1" :value="$code" x-model="diagnosisCode" class="w-20! shrink-0" />
                                 @elseif ($label === 'Status Pulang')
                                     <flux:input aria-label="Kode Status Pulang" name="kode-status-pulang" :value="$code"
-                                        x-bind:value="editing ? @js($code) : (referralEnabled ? '4' : '3')" readonly class="w-20! shrink-0" />
+                                        x-bind:value="referralEnabled && !editing ? '4' : (dischargeStatus?.code ?? @js($code))" readonly class="w-20! shrink-0" />
                                 @else
                                     <flux:input :aria-label="'Kode '.$label" :name="'kode-'.$field" :value="$code" class="w-20! shrink-0" />
                                 @endif
@@ -132,7 +135,12 @@
                             @if ($label === 'Diagnosa 1')
                                 <flux:input :id="$id" :name="$field" :value="$name" x-model="diagnosisName" />
                             @elseif ($label === 'Status Pulang')
-                                <flux:input :id="$id" :value="$name" x-bind:value="editing ? @js($name) : (referralEnabled ? 'Rujuk Lanjut' : 'Berobat Jalan')" readonly />
+                                <flux:input :id="$id" :value="$name" x-bind:value="referralEnabled && !editing ? 'Rujuk Vertikal' : (dischargeStatus?.name ?? @js($code === '4' ? 'Rujuk Vertikal' : $name))" readonly />
+                                <flux:button type="button" size="xs" icon="paper-clip" variant="ghost"
+                                    aria-label="Pilih Status Pulang" title="Pilih Status Pulang"
+                                    x-on:click="$wire.openDischargeStatuses(care)" x-bind:disabled="referralEnabled && !editing"
+                                    wire:loading.attr="disabled" wire:target="openDischargeStatuses"
+                                    class="shrink-0 enabled:cursor-pointer" />
                             @else
                                 <flux:input :id="$id" :name="$field" :value="$name" />
                             @endif

@@ -348,6 +348,12 @@ class PcareClient
         return $this->namedReferences('spesialis/sarana', 'kdSarana', 'nmSarana');
     }
 
+    public function dischargeStatusReferences(bool $inpatient): array
+    {
+        return $this->namedReferences('statuspulang/rawatInap/'.($inpatient ? 'true' : 'false'),
+            'kdStatusPulang', 'nmStatusPulang', contentType: 'application/json; charset=utf-8');
+    }
+
     public function referralProviderReferences(string $subspecialistCode, string $facilityCode, string $date): array
     {
         $path = sprintf('spesialis/rujuk/subspesialis/%s/sarana/%s/tglEstRujuk/%s',

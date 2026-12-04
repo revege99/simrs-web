@@ -112,6 +112,21 @@ class SavePcareBridging
             $this->fail('Pilih jenis rujukan terlebih dahulu.');
         }
         $routing = $this->referral($referral, $context, $form);
+        $discharge = $referral === null || $edit !== null ? ($context['dischargeStatus'] ?? null) : null;
+        $selectedStatus = $discharge['code'] ?? null;
+        if ($referral === null && $selectedStatus === '4') {
+            $this->fail('Aktifkan Rujuk Lanjut untuk menggunakan status pulang rujukan.');
+        }
+        if ($referral !== null && $selectedStatus !== null && ! in_array($selectedStatus, ['3', '4'], true)) {
+            $this->fail('Pilih Rujuk Vertikal untuk mempertahankan rujukan atau Berobat Jalan untuk membatalkannya.');
+        }
+        $cancelReferral = $edit !== null && $referral !== null && $selectedStatus === '3';
+        $statusCode = $selectedStatus ?? $edit['statusCode'] ?? ($referral === null ? '3' : '4');
+        $statusName = match ($statusCode) {
+            '3' => 'Berobat Jalan',
+            '4' => 'Rujuk Vertikal',
+            default => $discharge['name'] ?? $edit['statusName'] ?? '',
+        };
         $taccNames = [-1 => 'Tanpa TACC', 1 => 'Time', 2 => 'Age', 3 => 'Complication', 4 => 'Comorbidity'];
         if ($edit !== null) {
             $taccNames[0] = 'Tanpa TACC';
@@ -132,7 +147,7 @@ class SavePcareBridging
             'noKunjungan' => null, 'noKartu' => $card, 'tglDaftar' => $registration['tglDaftar'],
             'kdPoli' => $routing['special'] ? null : $context['poliCode'], 'keluhan' => $complaint,
             'kdSadar' => $form['kode-kesadaran'], ...$metrics,
-            'kdStatusPulang' => $edit['statusCode'] ?? ($referral === null ? '3' : '4'),
+            'kdStatusPulang' => $statusCode,
             'tglPulang' => $this->apiDate($form['tglPulang']), 'kdDokter' => $form['kode-tenaga-medis'],
             'kdDiag1' => $form['kode-diagnosa-1'],
             'kdDiag2' => blank($form['kode-diagnosa-2'] ?? null) ? null : $form['kode-diagnosa-2'],
@@ -148,7 +163,7 @@ class SavePcareBridging
             'tglDaftar' => $form['tglDaftar'], 'noKartu' => $card, 'kdPoli' => $visit['kdPoli'],
             'nmPoli' => $context['poliName'], 'keluhan' => $complaint, 'kdSadar' => $visit['kdSadar'],
             'nmSadar' => $form['kesadaran'], ...$metrics, 'kdStatusPulang' => $visit['kdStatusPulang'],
-            'nmStatusPulang' => $edit['statusName'] ?? ($referral === null ? 'Berobat Jalan' : 'Rujuk Lanjut'), 'tglPulang' => $form['tglPulang'],
+            'nmStatusPulang' => $statusName, 'tglPulang' => $form['tglPulang'],
             'kdDokter' => $visit['kdDokter'], 'nmDokter' => $form['tenaga-medis'],
             'kdDiag1' => $visit['kdDiag1'], 'nmDiag1' => $form['diagnosa-1'],
             'kdDiag2' => $form['kode-diagnosa-2'] ?? null, 'nmDiag2' => $form['diagnosa-2'] ?? null,
@@ -159,12 +174,12 @@ class SavePcareBridging
             'KdPrognosa' => $visit['kdPrognosa'], 'NmPrognosa' => $form['prognosa'],
             'terapi' => $visit['terapiObat'], 'bmhp' => $visit['bmhp'], 'suhu' => $temperature,
         ];
-        if ($routing['special']) {
+        if ($routing['special'] && ! $cancelReferral) {
             $row += ['terapiObat' => $visit['terapiObat'], 'terapiNonObat' => $visit['terapiNonObat']];
         } else {
             $row['terapi_non_obat'] = $visit['terapiNonObat'];
         }
-        if ($referral === null) {
+        if ($referral === null || $cancelReferral) {
             $row['status'] = 'Terkirim';
         } else {
             $row += ['kdTACC' => $tacc, 'nmTACC' => $taccNames[$tacc], 'alasanTACC' => $reason] + $routing['row'];
@@ -175,30 +190,59 @@ class SavePcareBridging
                 $this->fail('Jenis rujukan dan nomor kunjungan harus sesuai dengan riwayat PCare.');
             }
             $visit['noKunjungan'] = $edit['number'];
-            unset($visit['tglDaftar'], $visit['kdPoli'], $row['tglDaftar'], $row['kdPoli'], $row['nmPoli'], $row['noKartu'], $row['status']);
+            unset($visit['tglDaftar'], $visit['kdPoli']);
+            if (! $cancelReferral) {
+                unset($row['tglDaftar'], $row['kdPoli'], $row['nmPoli'], $row['noKartu'], $row['status']);
+            }
 
-            return $this->updateVisit($context['identity']['no_rawat'], $card, $edit, $visit, $row);
+            return $this->updateVisit($context['identity']['no_rawat'], $card, $edit, $visit, $row, $cancelReferral);
         }
 
         return $this->handle($context['identity'], $registration, $registrationRow, $visit, $routing['table'], $row);
     }
 
-    private function updateVisit(string $noRawat, string $card, array $edit, array $payload, array $values): string
+    private function updateVisit(string $noRawat, string $card, array $edit, array $payload, array $values, bool $cancelReferral): string
     {
         $lock = Cache::lock('pcare-bridging:'.$noRawat, 720);
-        $result = $lock->get(function () use ($noRawat, $card, $edit, $payload, $values): string {
-            $record = DB::connection('khanza')->table($edit['table'])->where([
+        $result = $lock->get(function () use ($noRawat, $card, $edit, $payload, $values, $cancelReferral): string {
+            $db = DB::connection('khanza');
+            $record = $db->table($edit['table'])->where([
                 'no_rawat' => $noRawat, 'noKunjungan' => $edit['number'], 'noKartu' => $card,
             ]);
             if (! (clone $record)->exists()) {
                 $this->fail('Riwayat PCare sudah berubah. Buka ulang data sebelum mengedit.');
             }
 
-            $this->send('kunjungan', $payload, function () use ($record, $values): void {
-                $record->update($values);
+            $generalVisit = $db->table('pcare_kunjungan_umum')->where('no_rawat', $noRawat);
+            if ($cancelReferral && $generalVisit->exists()) {
+                $this->fail('Kunjungan umum sudah tercatat di Khanza. Periksa riwayat sebelum membatalkan rujukan.');
+            }
+
+            $registration = $cancelReferral ? $db->table('pcare_pendaftaran')->where('no_rawat', $noRawat)->first(['kdPoli', 'nmPoli']) : null;
+            $this->send('kunjungan', $payload, function () use ($db, $record, $generalVisit, $values, $cancelReferral, $registration): void {
+                if (! $cancelReferral) {
+                    $record->update($values);
+
+                    return;
+                }
+
+                $db->transaction(function () use ($record, $generalVisit, $values, $registration): void {
+                    $source = (clone $record)->lockForUpdate()->first();
+                    if ($source === null || $generalVisit->lockForUpdate()->first(['no_rawat']) !== null) {
+                        $this->fail('Riwayat PCare berubah saat pembatalan rujukan. Periksa data Khanza dan PCare.');
+                    }
+
+                    $generalVisit->insert(array_replace($values, [
+                        'no_rawat' => $source->no_rawat, 'noKunjungan' => $source->noKunjungan,
+                        'no_rkm_medis' => $source->no_rkm_medis, 'nm_pasien' => $source->nm_pasien,
+                        'kdPoli' => $source->kdPoli ?: ($registration->kdPoli ?? $values['kdPoli']),
+                        'nmPoli' => $source->nmPoli ?: ($registration->nmPoli ?? $values['nmPoli']),
+                    ]));
+                    $record->delete();
+                }, attempts: 3);
             }, 'PUT');
 
-            return 'Perubahan kunjungan PCare tersimpan.';
+            return $cancelReferral ? 'Rujukan PCare dibatalkan dan kunjungan umum tersimpan.' : 'Perubahan kunjungan PCare tersimpan.';
         });
         if ($result === false) {
             $this->fail('No. Rawat ini sedang diproses. Tunggu proses selesai sebelum mencoba lagi.');
