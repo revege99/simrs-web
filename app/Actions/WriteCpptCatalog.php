@@ -51,15 +51,16 @@ class WriteCpptCatalog
         }, attempts: 3);
     }
 
-    /** @param list<array{code: string, quantity: int|float, directions: string}> $items */
-    public function savePrescription(Builder $visitScope, string $number, string $date, string $time, array $items): void
+    /** @param list<array{code: string, quantity: int|float|numeric-string, directions: string}> $items */
+    public function savePrescription(Builder $visitScope, string $number, string $date, string $time, array $items, string $staffCode): void
     {
         $khanza = $visitScope->getConnection();
 
-        $khanza->transaction(function () use ($khanza, $visitScope, $number, $date, $time, $items): void {
+        $khanza->transaction(function () use ($khanza, $visitScope, $number, $date, $time, $items, $staffCode): void {
             $visit = $this->lockVisit($visitScope);
             $codes = array_column($items, 'code');
-            if ($khanza->table('databarang')->where('status', '1')->whereIn('kode_brng', $codes)->count() !== count($codes)) {
+            $medicineNames = $khanza->table('databarang')->where('status', '1')->whereIn('kode_brng', $codes)->pluck('nama_brng', 'kode_brng');
+            if ($medicineNames->count() !== count($codes)) {
                 throw ValidationException::withMessages(['catalog' => 'Salah satu obat sudah tidak aktif di Khanza.']);
             }
 
@@ -82,6 +83,27 @@ class WriteCpptCatalog
                 'jml' => $item['quantity'],
                 'aturan_pakai' => $item['directions'],
             ], $items));
+
+            $examinations = $khanza->table('pemeriksaan_ralan')
+                ->where('no_rawat', $visit->no_rawat)
+                ->where('nip', $staffCode);
+            $exam = (clone $examinations)->orderByDesc('tgl_perawatan')->orderByDesc('jam_rawat')
+                ->lockForUpdate()->first(['tgl_perawatan', 'jam_rawat', 'rtl']);
+
+            if ($exam === null) {
+                return;
+            }
+
+            $lines = array_map(fn (array $item): string => sprintf('%s Jumlah %s Aturan Pakai %s',
+                $medicineNames[$item['code']],
+                (string) (0 + $item['quantity']),
+                $item['directions'],
+            ), $items);
+            $summary = "- Resep :\n".implode("\n", $lines);
+            $previousPlan = rtrim((string) $exam->rtl);
+
+            $examinations->where('tgl_perawatan', $exam->tgl_perawatan)->where('jam_rawat', $exam->jam_rawat)
+                ->update(['rtl' => $previousPlan === '' ? $summary : $previousPlan."\n\n".$summary]);
         }, attempts: 3);
     }
 

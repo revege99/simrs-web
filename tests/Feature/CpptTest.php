@@ -488,9 +488,24 @@ test('the CPPT save action stores selected diagnoses in order and ignores duplic
 test('the CPPT save action needs directions and stores the prescription header and medicine together', function () {
     $visit = cpptVisit();
     $this->actingAs(User::factory()->create(['khanza_doctor_code' => 'D01', 'khanza_staff_code' => 'D01']));
+    DB::connection('khanza')->table('pegawai')->insert(['nik' => 'D01', 'nama' => 'Dokter Uji']);
     DB::connection('khanza')->table('databarang')->insert([
         'kode_brng' => 'O01', 'nama_brng' => 'Obat Uji', 'kode_sat' => 'TAB', 'status' => '1',
     ]);
+
+    $exam = Livewire::test('rawat-jalan.cppt', ['visitNumber' => $visit, 'section' => 'pemeriksaan'])
+        ->set('notes.keluhan', 'Keluhan pasien')
+        ->set('examTime', '09:00:00')
+        ->call('saveExamination')
+        ->assertHasNoErrors();
+    $exam->set('notes.keluhan', 'Pemeriksaan berikutnya')
+        ->set('examTime', '10:00:00')
+        ->call('saveExamination')
+        ->assertHasNoErrors();
+
+    $examinations = DB::connection('khanza')->table('pemeriksaan_ralan');
+    $otherStaffExam = (array) (clone $examinations)->where('no_rawat', $visit)->where('jam_rawat', '10:00:00')->first();
+    $examinations->insert(array_replace($otherStaffExam, ['nip' => 'N01', 'jam_rawat' => '11:00:00', 'rtl' => 'Plan perawat']));
 
     $component = Livewire::test('rawat-jalan.cppt', ['visitNumber' => $visit, 'section' => 'resep'])
         ->assertSet('prescriptionNumber', '202611260001')
@@ -505,6 +520,10 @@ test('the CPPT save action needs directions and stores the prescription header a
 
     $this->assertDatabaseHas('resep_obat', ['no_resep' => '202611260001', 'no_rawat' => $visit, 'kd_dokter' => 'D01', 'status' => 'ralan'], 'khanza');
     $this->assertDatabaseHas('resep_dokter', ['no_resep' => '202611260001', 'kode_brng' => 'O01', 'jml' => 2.5], 'khanza');
+    $this->assertDatabaseHas('pemeriksaan_ralan', ['no_rawat' => $visit, 'nip' => 'D01', 'jam_rawat' => '10:00:00',
+        'rtl' => "- Resep :\nObat Uji Jumlah 2.5 Aturan Pakai Aturan pakai uji"], 'khanza');
+    $this->assertDatabaseHas('pemeriksaan_ralan', ['no_rawat' => $visit, 'nip' => 'D01', 'jam_rawat' => '09:00:00', 'rtl' => ''], 'khanza');
+    $this->assertDatabaseHas('pemeriksaan_ralan', ['no_rawat' => $visit, 'nip' => 'N01', 'rtl' => 'Plan perawat'], 'khanza');
     DB::connection('khanza')->table('resep_dokter')->insert([
         'no_resep' => '202611260001', 'kode_brng' => 'O02', 'jml' => 1, 'aturan_pakai' => 'Item kedua',
     ]);

@@ -1041,7 +1041,6 @@ new class extends Component
     public function catalogRecords(): Collection
     {
         $this->visit;
-        $db = DB::connection('khanza');
 
         if ($this->section === 'diagnosa') {
             return $this->outpatientDiagnoses()
@@ -1050,19 +1049,23 @@ new class extends Component
 
         abort_unless($this->section === 'resep', 404);
 
-        return $db->table('resep_obat as prescription')
+        return $this->outpatientPrescriptionItems()->get([
+            'prescription.no_resep', 'prescription.tgl_peresepan', 'prescription.jam_peresepan', 'prescription.kd_dokter',
+            'prescription.tgl_perawatan', 'prescription.tgl_penyerahan',
+            'item.kode_brng', 'medicine.nama_brng', 'item.jml', 'item.aturan_pakai',
+        ]);
+    }
+
+    private function outpatientPrescriptionItems(): Builder
+    {
+        return DB::connection('khanza')->table('resep_obat as prescription')
             ->leftJoin('resep_dokter as item', 'item.no_resep', '=', 'prescription.no_resep')
             ->leftJoin('databarang as medicine', 'medicine.kode_brng', '=', 'item.kode_brng')
             ->where('prescription.no_rawat', $this->visitNumber)
             ->where('prescription.status', 'ralan')
             ->orderByDesc('prescription.tgl_peresepan')
             ->orderByDesc('prescription.jam_peresepan')
-            ->orderBy('item.kode_brng')
-            ->get([
-                'prescription.no_resep', 'prescription.tgl_peresepan', 'prescription.jam_peresepan', 'prescription.kd_dokter',
-                'prescription.tgl_perawatan', 'prescription.tgl_penyerahan',
-                'item.kode_brng', 'medicine.nama_brng', 'item.jml', 'item.aturan_pakai',
-            ]);
+            ->orderBy('item.kode_brng');
     }
 
     private function outpatientDiagnoses(): Builder
@@ -1124,7 +1127,7 @@ new class extends Component
                     return;
                 }
 
-                $writer->savePrescription($this->scopedVisit(), $this->prescriptionNumber, $this->examDate, $this->examTime, $items);
+                $writer->savePrescription($this->scopedVisit(), $this->prescriptionNumber, $this->examDate, $this->examTime, $items, auth()->user()->khanza_staff_code);
                 $this->prescriptionNumber = null;
             } else {
                 $writer->saveDiagnoses($this->scopedVisit(), $items);
