@@ -3,6 +3,7 @@ import laravel from 'laravel-vite-plugin';
 import { defineConfig, lazyPlugins } from 'vite-plus';
 
 export default defineConfig({
+    base: './',
     plugins: lazyPlugins(() => [
         laravel({
             input: [
