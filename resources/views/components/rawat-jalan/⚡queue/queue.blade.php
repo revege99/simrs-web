@@ -38,7 +38,19 @@
             <flux:table.rows>
                 @php($canViewBilling = auth()->user()->can('view-khanza-outpatient-billing'))
                 @forelse ($visits as $visit)
-                    <flux:table.row wire:key="outpatient-{{ $visit->no_rawat }}">
+                    @php($paid = $visit->status_bayar === 'Sudah Bayar')
+                    @php($bpjs = strtoupper(trim((string) $visit->kd_pj)) === 'BPJ' || strtoupper(trim((string) $visit->png_jawab)) === 'BPJS')
+                    @php($hasProlanis = filled($visit->peserta_prolanis))
+                    @php($hasPrb = filled($visit->peserta_prb))
+                    @php($rowText = match (true) {
+                            $hasProlanis && $hasPrb => $paid ? 'text-red-300' : ($bpjs ? 'text-red-700' : 'text-red-700 dark:text-red-300'),
+                            $hasProlanis => $paid ? 'text-green-300' : ($bpjs ? 'text-green-700' : 'text-green-700 dark:text-green-300'),
+                            $paid => 'text-white',
+                            $bpjs => 'text-black',
+                            default => 'text-black dark:text-white',
+                    })
+                    @php($rowBackground = $paid ? 'bg-black!' : ($bpjs ? 'bg-[#E0F5E9]!' : ''))
+                    <flux:table.row wire:key="outpatient-{{ $visit->no_rawat }}" class="{{ $rowBackground }} {{ $rowText }} [&>[data-flux-cell]]:text-inherit!">
                         @can('view-khanza-cppt')
                             <flux:table.cell>
                                 <input type="radio" name="outpatient-call-visit" wire:model="selectedVisit" value="{{ $visit->no_rawat }}"
@@ -50,11 +62,11 @@
                             @if ($visit->kd_dokter && auth()->user()->can('view-khanza-cppt') && preg_match('/\A[0-9]{4}\/[0-9]{2}\/[0-9]{2}\/[0-9]{6}\z/', $visit->no_rawat))
                                 <a href="{{ route('rawat-jalan.cppt', ['section' => 'pemeriksaan', 'visit' => $visit->no_rawat]) }}"
                                     aria-label="Buka CPPT untuk kode dokter {{ $visit->kd_dokter }}"
-                                    class="inline-flex min-h-6 min-w-10 cursor-pointer items-center justify-center rounded-md border border-blue-100 bg-blue-50 px-2 text-compact-table font-semibold tabular-nums text-blue-800 hover:border-blue-200 hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200 dark:hover:bg-blue-900">
+                                    class="inline-flex min-h-6 min-w-10 cursor-pointer items-center justify-center rounded-md border border-current/25 px-2 text-compact-table font-semibold tabular-nums text-inherit hover:bg-current/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current">
                                     {{ $visit->kd_dokter }}
                                 </a>
                             @elseif ($visit->kd_dokter)
-                                <span class="inline-flex min-h-6 min-w-10 items-center justify-center rounded-md bg-slate-100 px-2 text-compact-table font-[550] tabular-nums text-slate-600 dark:bg-zinc-800 dark:text-zinc-300">{{ $visit->kd_dokter }}</span>
+                                <span class="inline-flex min-h-6 min-w-10 items-center justify-center rounded-md px-2 text-compact-table font-[550] tabular-nums">{{ $visit->kd_dokter }}</span>
                             @else
                                 —
                             @endif
@@ -64,7 +76,7 @@
                             @if ($canViewBilling && $visit->no_rkm_medis && preg_match('/\A[0-9]{4}\/[0-9]{2}\/[0-9]{2}\/[0-9]{6}\z/', $visit->no_rawat))
                                 <a href="{{ route('rawat-jalan.billing', ['tab' => 'tagihan', 'visit' => $visit->no_rawat]) }}"
                                     aria-label="Buka billing untuk No. RM {{ $visit->no_rkm_medis }}"
-                                    class="inline-flex min-h-6 cursor-pointer items-center justify-center rounded-md border border-teal-100 bg-teal-50 px-2 text-compact-table font-semibold tabular-nums text-teal-800 hover:border-teal-200 hover:bg-teal-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 dark:border-teal-900 dark:bg-teal-950 dark:text-teal-200 dark:hover:bg-teal-900">
+                                    class="inline-flex min-h-6 cursor-pointer items-center justify-center rounded-md border border-current/25 px-2 text-compact-table font-semibold tabular-nums text-inherit hover:bg-current/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current">
                                     {{ $visit->no_rkm_medis }}
                                 </a>
                             @else
@@ -72,12 +84,7 @@
                             @endif
                         </flux:table.cell>
                         <flux:table.cell>
-                            <span @class([
-                                'font-[550]',
-                                'text-red-700 dark:text-red-300' => filled($visit->peserta_prolanis) && filled($visit->peserta_prb),
-                                'text-green-700 dark:text-green-300' => filled($visit->peserta_prolanis) && blank($visit->peserta_prb),
-                                'text-workspace-heading dark:text-slate-200' => blank($visit->peserta_prolanis),
-                            ])>{{ $visit->nm_pasien ?? '—' }}</span>
+                            <span class="font-[550]">{{ $visit->nm_pasien ?? '—' }}</span>
                         </flux:table.cell>
                         <flux:table.cell class="whitespace-nowrap tabular-nums">{{ $visit->no_rawat }}</flux:table.cell>
                         <flux:table.cell>{{ $visit->nm_poli ?? '—' }}</flux:table.cell>
@@ -86,9 +93,9 @@
                         <flux:table.cell>{{ $visit->status_bayar ?? '—' }}</flux:table.cell>
                         <flux:table.cell>{{ filled($visit->peserta_prolanis) ? $visit->peserta_prolanis : '—' }}</flux:table.cell>
                         <flux:table.cell>{{ filled($visit->peserta_prb) ? $visit->peserta_prb : '—' }}</flux:table.cell>
-                        <flux:table.cell align="end" sticky class="bg-white dark:bg-zinc-900">
+                        <flux:table.cell align="end" sticky :class="$rowBackground ?: 'bg-white dark:bg-zinc-900'">
                             <flux:dropdown position="bottom" align="end">
-                                <flux:button type="button" size="xs" variant="ghost" icon="ellipsis-horizontal" aria-label="Aksi kunjungan {{ $visit->no_rawat }}" class="size-6! enabled:cursor-pointer" />
+                                <flux:button type="button" size="xs" variant="ghost" icon="ellipsis-horizontal" aria-label="Aksi kunjungan {{ $visit->no_rawat }}" class="size-6! text-inherit! hover:bg-current/10! enabled:cursor-pointer" />
                                 <flux:menu>
                                     <flux:menu.item icon="x-circle" variant="danger" disabled>Batalkan antrean BPJS</flux:menu.item>
                                     <flux:menu.item icon="building-office-2" disabled>Kamar Inap</flux:menu.item>

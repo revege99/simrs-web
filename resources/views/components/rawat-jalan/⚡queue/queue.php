@@ -110,7 +110,7 @@ new class extends Component
                 ->where('visits.status_lanjut', 'Ralan')
                 ->select(
                     'visits.no_rawat', 'visits.tgl_registrasi', 'visits.kd_poli', 'visits.kd_dokter', 'doctors.nm_dokter', 'visits.no_rkm_medis', 'patients.nm_pasien',
-                    'clinics.nm_poli', 'payers.png_jawab', 'visits.stts', 'visits.status_bayar',
+                    'clinics.nm_poli', 'visits.kd_pj', 'payers.png_jawab', 'visits.stts', 'visits.status_bayar',
                     'participation.peserta_prolanis', 'participation.peserta_prb',
                 )
                 ->get();
