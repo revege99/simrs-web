@@ -141,6 +141,25 @@ test('kiosk uses the searched NIK when PCare omits it but rejects a different NI
     $this->postJson(route('kiosk.lookup'), $input)->assertUnprocessable()->assertJsonPath('message', 'Nomor identitas tidak cocok.');
 });
 
+test('online lookup finds an existing medical record by verified card or NIK despite outdated local details', function (): void {
+    $patients = DB::connection('khanza')->table('pasien');
+    $patient = (clone $patients)->where('no_rkm_medis', '000001');
+    $patient->update(['tgl_lahir' => '1980-01-02']);
+
+    $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk()->assertJsonPath('rm', '000001');
+    $this->postJson(route('kiosk.lookup'), kioskLookupData('scheduled'))->assertOk()->assertJsonPath('rm', null);
+
+    $patient->update(['no_peserta' => '0000000000002']);
+    $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk()->assertJsonPath('rm', '000001');
+
+    $patients->insert(array_replace((array) $patient->first(), [
+        'no_rkm_medis' => '000002', 'no_ktp' => '2222222222222222', 'no_peserta' => '0000000000001',
+    ]));
+    $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk()->assertJsonPath('rm', null)
+        ->assertSee('Data pasien perlu disesuaikan oleh petugas.');
+    $this->postJson(route('kiosk.register'), kioskChoice())->assertUnprocessable();
+});
+
 test('online registration posts once before saving the Khanza visit and reuses the receipt after reverification', function (): void {
     Http::fake(['*' => Http::response(['metaData' => ['code' => 201, 'message' => 'CREATED']], 201)]);
     $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk();

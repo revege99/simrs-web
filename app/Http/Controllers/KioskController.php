@@ -58,7 +58,7 @@ class KioskController extends Controller
         $notice = null;
         if ($participant['aktif']) {
             try {
-                $rm = $patients->find($participant)?->no_rkm_medis;
+                $rm = $patients->find($participant, online: $data['mode'] === 'online')?->no_rkm_medis;
                 $this->store($request, ['mode' => $data['mode'], 'participant' => $participant, 'rm' => $rm, 'expires_at' => now()->addMinutes(15)->timestamp]);
             } catch (ValidationException $exception) {
                 $notice = $exception->validator->errors()->first();
@@ -150,7 +150,7 @@ class KioskController extends Controller
             'alamat_detail' => ['required', 'string', 'max:180'],
         ]);
         try {
-            $state['rm'] = $patients->create($state['participant'], $regions->address($data), $data['no_rkm_medis']);
+            $state['rm'] = $patients->create($state['participant'], $regions->address($data), $data['no_rkm_medis'], online: $state['mode'] === 'online');
             $this->store($request, $state);
 
             return $this->json(['rm' => $state['rm']]);
