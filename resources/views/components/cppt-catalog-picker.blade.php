@@ -176,14 +176,16 @@
                             </flux:table.cell>
                             <flux:table.cell class="w-64">
                                 <template x-if="item.quantity > 0">
-                                    <div class="flex items-center gap-1.5">
-                                        <input type="text" maxlength="150" x-bind:aria-label="'Aturan pakai ' + item.name"
+                                    <div class="flex items-center gap-1.5" x-id="['cppt-directions-input']">
+                                        <input type="text" maxlength="150" x-bind:id="$id('cppt-directions-input')" x-bind:aria-label="'Aturan pakai ' + item.name"
                                             placeholder="Ketik atau tekan F4" x-model="item.directions"
                                             aria-keyshortcuts="F4 Alt+ArrowRight"
                                             x-on:keydown.f4.prevent="openDirections(item)"
                                             x-on:keydown.alt.arrow-right.prevent="openDirections(item)"
                                             class="h-6 w-44 rounded-[5px] border border-[#dfe6f0] px-2 text-compact-table dark:border-zinc-700 dark:bg-zinc-900"
                                         />
+                                        <x-cppt-dictation-button :field="null" label="Aturan Pakai" kind="replace-text"
+                                            x-bind:data-dictation-field="$id('cppt-directions-input')" />
                                         <flux:button type="button" size="xs" icon="list-bullet" class="h-6! cursor-pointer"
                                             aria-label="Pilih aturan pakai dari master" title="Pilih aturan pakai (F4)"
                                             x-on:click="openDirections(item)" />

@@ -201,13 +201,15 @@ export function cpptDictation() {
                     return;
                 }
                 value = option.value;
-            } else if (this.kind !== 'text') {
+            } else if (this.kind === 'search') {
+                value = value.replace(/[.!?]+$/, '').trimEnd();
+            } else if (!['text', 'replace-text'].includes(this.kind)) {
                 value = normalizeVitalDictation(value, this.kind, field.id);
                 if (value === null) {
                     this.message = 'Nilai belum terbaca dengan jelas. Koreksi hasil dikte di bawah ini, lalu klik Selesai.';
                     return;
                 }
-            } else if (field.value.trim()) {
+            } else if (this.kind === 'text' && field.value.trim()) {
                 value = field.value.trimEnd() + (field.tagName === 'TEXTAREA' ? '\n' : ' ') + value;
             }
             if (field.maxLength > 0 && value.length > field.maxLength) {

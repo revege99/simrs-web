@@ -20,7 +20,8 @@
             </nav>
         </aside>
 
-        <section aria-label="{{ $fields['sections'][$section][0] }}" class="visit-list-panel print:overflow-visible">
+        <section aria-label="{{ $fields['sections'][$section][0] }}" class="visit-list-panel print:overflow-visible"
+            @if ($section === 'resep') x-data="cpptDictation" @endif>
             <header aria-label="Identitas kunjungan" class="compact-form shrink-0 border-b border-workspace-line px-3 py-2 dark:border-zinc-800">
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-compact-table font-[550] text-workspace-secondary dark:text-zinc-300">
                     @if ($section !== 'bridging')
@@ -286,6 +287,7 @@
                     @if (in_array($section, ['diagnosa', 'resep'], true))
                         <div wire:key="cppt-catalog-search" x-show="$wire.tab === 'input'" x-cloak class="flex items-center gap-1.5">
                             <flux:input type="search" maxlength="100"
+                                id="cppt-catalog-search-input"
                                 :aria-label="$section === 'diagnosa' ? 'Cari diagnosa' : 'Cari obat'"
                                 :placeholder="$section === 'diagnosa' ? 'Cari kode atau nama diagnosa' : 'Cari kode atau nama obat'"
                                 class="w-48 min-w-0 max-w-full sm:w-72 [&_input]:h-6!"
@@ -297,6 +299,8 @@
                                     aria-label="Pindahkan diagnosa terpilih ke atas" title="Pindahkan diagnosa terpilih ke atas"
                                     class="text-teal-700 dark:text-teal-400"
                                     x-on:click="$dispatch('cppt-promote-diagnoses')" />
+                            @else
+                                <x-cppt-dictation-button field="cppt-catalog-search-input" label="Pencarian obat" kind="search" />
                             @endif
                         </div>
                     @endif
@@ -332,6 +336,9 @@
                     </div>
                 </div>
             </footer>
+            @endif
+            @if ($section === 'resep')
+                <x-cppt-dictation-dialog heading="Dikte resep" />
             @endif
         </section>
     </div>

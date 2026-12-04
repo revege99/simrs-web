@@ -1,3 +1,5 @@
+@props(['heading' => 'Dikte pemeriksaan'])
+
 <dialog x-ref="voiceDialog" wire:ignore x-on:close="closed()" aria-labelledby="cppt-dictation-heading"
     class="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-workspace-line bg-white p-0 text-workspace-heading shadow-xl backdrop:bg-slate-950/35 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
     <div class="space-y-4 p-5">
@@ -6,7 +8,7 @@
                 <flux:icon.microphone class="size-5" />
             </span>
             <div>
-                <h2 id="cppt-dictation-heading" class="text-sm font-semibold">Dikte pemeriksaan</h2>
+                <h2 id="cppt-dictation-heading" class="text-sm font-semibold">{{ $heading }}</h2>
                 <p class="text-xs text-workspace-secondary dark:text-zinc-300" x-text="label"></p>
             </div>
         </div>
