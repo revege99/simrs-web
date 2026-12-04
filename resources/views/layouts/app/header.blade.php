@@ -32,16 +32,17 @@
                     </div>
                 </nav>
 
-                <div class="flex shrink-0 items-center gap-2">
+                <div class="flex shrink-0 items-center gap-2 sm:gap-3">
                     <flux:modal.trigger name="module-search" shortcut="ctrl.k">
-                        <button type="button" aria-label="Cari modul" aria-keyshortcuts="Control+K" class="flex h-[30px] cursor-pointer items-center gap-2 rounded-[5px] border border-workspace-line px-2.5 text-xs font-[550] text-workspace-ink hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800">
+                        <button type="button" aria-label="Cari modul" aria-keyshortcuts="Control+K"
+                            class="flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-indigo-100 bg-slate-50 px-3 text-xs font-[550] text-indigo-950 shadow-sm hover:border-indigo-200 hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 sm:px-4 dark:border-zinc-700 dark:bg-zinc-800 dark:text-indigo-100 dark:hover:bg-zinc-700">
                             <flux:icon.magnifying-glass class="size-4" />
                             <span class="hidden sm:inline">Cari modul</span>
-                            <kbd class="hidden rounded border border-workspace-line px-1.5 font-sans text-compact-table font-normal text-workspace-secondary md:inline dark:border-zinc-700 dark:text-zinc-300">Ctrl+K</kbd>
+                            <kbd class="ms-1 hidden font-sans text-compact-table font-medium text-indigo-700 md:inline dark:text-indigo-300">Ctrl+K</kbd>
                         </button>
                     </flux:modal.trigger>
 
-                    <x-desktop-user-menu />
+                    <x-desktop-user-menu icon-only />
                 </div>
             </div>
         </header>

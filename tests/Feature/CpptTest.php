@@ -221,6 +221,13 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
     $this->travelTo(now('Asia/Jakarta')->setDate(2026, 11, 24));
     $visit = cpptVisit();
     $db = DB::connection('khanza');
+    foreach (['antrean_terkirim_bpjs', 'antrean_fktp_attendances', 'pcare_pendaftaran'] as $table) {
+        Schema::connection('khanza')->create($table, function (Blueprint $definition): void {
+            $definition->string('no_rawat')->primary();
+        });
+    }
+    $db->table('antrean_terkirim_bpjs')->insert(['no_rawat' => $visit]);
+    $db->table('antrean_fktp_attendances')->insert(['no_rawat' => '2026/11/26/000099']);
     $db->table('pasien')->where('no_rkm_medis', '000001')->update([
         'no_peserta' => '0000000000001', 'tgl_lahir' => '1981-08-01', 'jk' => 'P',
     ]);
@@ -260,9 +267,12 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
             foreach (['no_rawat', 'noKunjungan', 'tglDaftar', 'no_rkm_medis', 'nmPoli', 'keluhan'] as $column) {
                 $table->string($column);
             }
+            $table->string('noKartu')->nullable();
+            $table->string('anamnesa')->nullable();
         });
         $db->table($table)->insert(['no_rawat' => $visit, 'no_rkm_medis' => '000001', 'tglDaftar' => $date,
-            'noKunjungan' => $number, 'nmPoli' => 'Poli Riwayat', 'keluhan' => 'Keluhan '.$number]);
+            'noKunjungan' => $number, 'nmPoli' => 'Poli Riwayat', 'keluhan' => 'Keluhan '.$number,
+            'noKartu' => '0000000114759', 'anamnesa' => 'Anamnesa '.$number]);
     }
     $otherVisit = '2026/11/26/000099';
     $db->table('pcare_rujuk_khusus')->insert(['no_rawat' => $otherVisit, 'no_rkm_medis' => '000002', 'tglDaftar' => '2026-11-24',
@@ -280,6 +290,7 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
 
     $this->get(route('rawat-jalan.cppt', ['section' => 'bridging', 'visit' => $visit]))
         ->assertOk()
+        ->assertSeeInOrder(['Ambil antrean: Sudah tercatat', 'Panggil: Belum tercatat', 'Pendaftaran: Belum tercatat', 'Pelayanan: Sudah tercatat'])
         ->assertSee('RIWAYAT-SPESIALIS')
         ->assertDontSee('RIWAYAT-KHUSUS')
         ->assertDontSee('RIWAYAT-UMUM')
@@ -315,6 +326,21 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         ->set('bridgingStartDate', null)->set('bridgingEndDate', null)
         ->call('filterBridgingHistory')
         ->assertSeeInOrder(['RIWAYAT-SPESIALIS', 'RIWAYAT-KHUSUS', 'RIWAYAT-UMUM'])
+        ->call('openBridgingEdit', 'kunjungan', $visit)
+        ->assertSet('editingBridgingVisit.number', 'RIWAYAT-UMUM')
+        ->assertSet('bridgingParticipant.card', '0000000114759')
+        ->assertSee('Edit Kunjungan PCare')
+        ->assertSee('Anamnesa RIWAYAT-UMUM')
+        ->assertDontSee('window.confirm(', escape: false)
+        ->call('preparePcareBridgingEdit', ['suhu' => '36,5'], '-1', '')
+        ->assertSee('Konfirmasi perubahan')->assertSee('Ya, ganti')
+        ->assertSet('pendingBridgingEdit.input.suhu', '36,5')
+        ->call('cancelPcareBridgingEdit')->assertSet('pendingBridgingEdit', null)
+        ->assertDontSee('Ya, ganti')->assertSet('bridgingFormOpen', true)
+        ->call('preparePcareBridgingEdit', [], '-1', '')
+        ->call('confirmPcareBridgingEdit')->assertDispatched('toast-show')
+        ->assertSet('pendingBridgingEdit', null)->assertSet('bridgingFormOpen', true)
+        ->call('closeBridgingForm')->assertSet('editingBridgingVisit', null)
         ->call('selectBridgingRecord', 'subspesialis', $visit)->assertSee('Keluhan RIWAYAT-SPESIALIS')
         ->call('selectBridgingRecord', 'khusus', $otherVisit)->assertSee('Rincian riwayat tidak tersedia.')
         ->assertDontSee('Keluhan pasien lain')

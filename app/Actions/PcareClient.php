@@ -135,7 +135,7 @@ class PcareClient
         ];
     }
 
-    public function postBridging(string $endpoint, array $payload, callable $trace): array
+    public function sendBridging(string $endpoint, array $payload, callable $trace, string $method = 'POST'): array
     {
         $settings = $this->configuration() ?? throw new RuntimeException('Konfigurasi PCare belum lengkap.');
         $timestamp = (string) now()->timestamp;
@@ -147,7 +147,7 @@ class PcareClient
             'payload' => BridgingLogDetail::seal($payload)]);
         $response = Http::withHeaders($headers)->withoutRedirecting()->connectTimeout(5)->timeout(30)
             ->withBody(json_encode($payload, JSON_THROW_ON_ERROR), 'text/plain')
-            ->post($url);
+            ->send($method, $url);
         $metadata = $response->json('metaData') ?? $response->json('metadata');
         $code = (int) ($metadata['code'] ?? 0);
         $body = $response->json('response');
@@ -181,6 +181,14 @@ class PcareClient
         }
         $identifier = is_string($identifier) || is_int($identifier) ? trim((string) $identifier) : '';
         $confirmed = $response->successful() && $code === 201 && self::validBridgingIdentifier($field, $identifier);
+        if ($method === 'PUT') {
+            $expected = $payload['noKunjungan'];
+            $confirmed = $response->successful() && (
+                ($code === 200 && ($identifier === '' || $identifier === $expected))
+                || ($code === 201 && $identifier === $expected)
+            );
+            $identifier = $expected;
+        }
         $duplicate = in_array(409, [$response->status(), $code], true)
             || preg_match('/sudah\s+(?:pernah\s+)?(?:terdaftar|didaftar|mendaftar|ada)|already\s+(?:registered|exists)/i', $message);
         $hasValidationFeedback = $validationMessages !== [] && (

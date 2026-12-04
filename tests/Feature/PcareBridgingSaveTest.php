@@ -72,6 +72,62 @@ function pcareCreated(string $field, string $number): mixed
     return Http::response(['metaData' => ['code' => 201], 'response' => ['field' => $field, 'message' => $number]], 201);
 }
 
+test('editing existing PCare history sends a PUT and updates Khanza only after approval', function (?string $referral, string $table, ?string $specialCode) {
+    Http::preventStrayRequests();
+    $url = 'https://pcare.example.test/pcare-rest/kunjungan/V1';
+    Http::fake([$url => Http::sequence()
+        ->push(['metaData' => ['code' => 412], 'response' => [['field' => 'suhu', 'message' => 'suhu tidak valid']]], 412)
+        ->push(['metaData' => ['code' => 200, 'message' => 'OK']])]);
+    $context = bridgingWriteContext();
+    $context['kind']['code'] = $specialCode;
+    if ($referral === 'khusus') {
+        $context['subspecialist'] = null;
+    }
+    $context['provider'] = '';
+    $context['poliCode'] = '';
+    $context['card'] = '0000000114759';
+    $historical = [
+        'no_rawat' => $context['identity']['no_rawat'], 'noKunjungan' => '011200210322Y000012',
+        'noKartu' => $context['card'], 'tglDaftar' => '2026-11-28', 'kdPoli' => '002', 'suhu' => '36,1',
+    ];
+    DB::connection('khanza')->table($table)->insert($historical);
+    $edit = ['table' => $table, 'number' => $historical['noKunjungan'], 'date' => $historical['tglDaftar']];
+    $input = bridgingWriteInput();
+    unset($input['tglDaftar'], $input['kunjSakit'], $input['kdTkp']);
+    $submit = fn () => app(SavePcareBridging::class)->submit($input, $context, true, $referral, -1, '', $edit);
+
+    expect($submit)->toThrow(ValidationException::class, 'suhu tidak valid');
+    $this->assertDatabaseHas($table, $historical, 'khanza');
+    expect($submit())->toBe('Perubahan kunjungan PCare tersimpan.');
+    $this->assertDatabaseHas($table, array_replace($historical, ['suhu' => '36,4']), 'khanza');
+    $this->assertDatabaseCount('pcare_pendaftaran', 0, 'khanza');
+    Http::assertSentCount(2);
+    Http::assertSent(function (Request $request) use ($url, $historical, $referral, $specialCode): bool {
+        $data = json_decode($request->body(), true);
+        $routingMatches = match ($referral) {
+            null => $data['rujukLanjut'] === null,
+            'subspesialis' => $data['rujukLanjut']['subSpesialis']['kdSubSpesialis1'] === '8',
+            default => $data['rujukLanjut']['khusus']['kdKhusus'] === $specialCode,
+        };
+
+        return $request->method() === 'PUT' && $request->url() === $url
+            && $request->hasHeader('Content-Type', 'text/plain') && $request->hasHeader('user_key', 'test-key')
+            && $data['noKunjungan'] === $historical['noKunjungan'] && $data['noKartu'] === $historical['noKartu']
+            && ! array_key_exists('tglDaftar', $data) && ! array_key_exists('kdPoli', $data) && $routingMatches;
+    });
+    $loggedEdit = DB::table('bridging_logs')->where('method', 'PUT')->where('operation', 'CPPT edit kunjungan');
+    expect((clone $loggedEdit)->where('outcome', 'rejected')->where('bpjs_code', 412)->exists())->toBeTrue();
+    $log = $loggedEdit->where('outcome', 'success')->first();
+    expect($log->url)->toBe($url)
+        ->and(json_decode(BridgingLogDetail::display($log->payload, ''), true)['noKunjungan'])->toBe($historical['noKunjungan'])
+        ->and(json_decode(BridgingLogDetail::display($log->headers, ''), true)['Content-Type'])->toBe('text/plain')
+        ->and(json_decode(BridgingLogDetail::display($log->response, ''), true)['metaData']['code'])->toBe(200);
+})->with([
+    [null, 'pcare_kunjungan_umum', null],
+    ['subspesialis', 'pcare_rujuk_subspesialis', null],
+    ['khusus', 'pcare_rujuk_khusus', 'HDL'],
+]);
+
 test('PCare records registration only and later resumes with one visit POST', function () {
     Http::preventStrayRequests();
     Http::fake([
@@ -215,8 +271,11 @@ test('PCare rejection allows a corrected visit retry without repeating registrat
     expect($logs->keys()->all())->toContain('success', 'rejected')
         ->and(json_decode(BridgingLogDetail::display($logs['success']->response, ''), true)['response'])->toBe([['field' => 'noKunjungan', 'message' => 'K-06']])
         ->and(json_decode(BridgingLogDetail::display($logs['rejected']->response, ''), true)['metaData']['code'])->toBe(412);
+    DB::table('bridging_logs')->where('operation', 'CPPT kunjungan')->where('outcome', 'success')
+        ->update(['created_at' => '2026-12-03 11:14:54']);
     $this->actingAs(User::factory()->create(['khanza_admin' => true]))
         ->get(route('menu.show', 'log-bridging'))->assertOk()
+        ->assertSee('2026-12-03 18:14:54 WIB')
         ->assertSee('https://pcare.example.test/pcare-rest/kunjungan/V1')
         ->assertSee('Respons')->assertSee('noKunjungan')->assertSee('0000000000001')->assertSee('K-06')
         ->assertSee('Basic '.base64_encode('test-user:test-password:095'));

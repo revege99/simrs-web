@@ -96,6 +96,24 @@ test('the standalone kiosk opens for guests and verifies a membership identifier
         ->assertJsonPath('participant.fktp_kode', 'P01')->assertJsonMissingPath('participant.tanggal_lahir')->assertDontSee('1980-01-01')->assertDontSee('1111111111111111')->assertDontSee('0000000000001');
 });
 
+test('kiosk requests stay under the Apache installation path', function (): void {
+    $prefix = '/simrs-web/public';
+    $server = [
+        'SCRIPT_NAME' => $prefix.'/index.php',
+        'SCRIPT_FILENAME' => public_path('index.php'),
+    ];
+
+    $this->call('GET', $prefix.'/anjungan', server: $server)->assertOk()
+        ->assertSee(str_replace('/', '\\/', $prefix.'/anjungan/cek-peserta'), escape: false)
+        ->assertSee(str_replace('/', '\\/', $prefix.'/anjungan/pasien/persiapan'), escape: false)
+        ->assertSee(str_replace('/', '\\/', $prefix.'/anjungan/wilayah'), escape: false)
+        ->assertSee(str_replace('/', '\\/', $prefix.'/anjungan/pilihan'), escape: false)
+        ->assertSee(str_replace('/', '\\/', $prefix.'/anjungan/pasien'), escape: false)
+        ->assertSee(str_replace('/', '\\/', $prefix.'/anjungan/antrean'), escape: false);
+    $this->withServerVariables($server)->postJson('http://localhost'.$prefix.'/anjungan/cek-peserta', ['nomor' => '123'])
+        ->assertUnprocessable();
+});
+
 test('online registration posts once before saving the Khanza visit and reuses the receipt after reverification', function (): void {
     Http::fake(['*' => Http::response(['metaData' => ['code' => 201, 'message' => 'CREATED']], 201)]);
     $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk();

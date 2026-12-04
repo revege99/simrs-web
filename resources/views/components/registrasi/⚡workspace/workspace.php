@@ -1,6 +1,8 @@
 <?php
 
 use App\Actions\WriteKhanzaRegistration;
+use App\Actions\ManageRegistrationPatients;
+use App\Actions\KioskRegions;
 use App\Concerns\FiltersKhanzaVisits;
 use Flux\Flux;
 use Illuminate\Database\QueryException;
@@ -18,7 +20,10 @@ use Livewire\WithPagination;
 
 new class extends Component
 {
-    use FiltersKhanzaVisits;
+    use FiltersKhanzaVisits {
+        applyVisitFilters as private applyVisitDateRange;
+        updatedFilterSearch as private rememberVisitSearch;
+    }
     use WithPagination;
 
     public string $registrationDate = '';
@@ -49,11 +54,36 @@ new class extends Component
     #[Locked]
     public bool $patientSearchOpen = false;
 
+    public array $patientForm = [];
+
+    public array $patientRegionIds = [];
+
+    public bool $usePatientAddressForGuarantor = false;
+
+    private const PATIENT_REGIONS = ['provinces', 'regencies', 'districts', 'villages'];
+
+    public array $checkedPatients = [];
+
+    #[Locked]
+    public bool $patientFormOpen = false;
+
+    #[Locked]
+    public ?string $editingPatientNumber = null;
+
+    #[Locked]
+    public array $patientsPendingDelete = [];
+
     #[Locked]
     public string $medicalRecordNumber = '';
 
     #[Locked]
     public string $patientName = '';
+
+    #[Locked]
+    public string $patientNik = '';
+
+    #[Locked]
+    public string $patientAddress = '';
 
     #[Locked]
     public array $patientDefaults = [];
@@ -70,8 +100,10 @@ new class extends Component
     #[Locked]
     public bool $confirmingVisitUpdate = false;
 
+    public array $selectedVisits = [];
+
     #[Locked]
-    public ?string $deletingVisitNumber = null;
+    public array $deletingVisitNumbers = [];
 
     public function boot(): void
     {
@@ -82,6 +114,7 @@ new class extends Component
     {
         $this->initializeRegistrationTime();
         $this->initializeVisitFilters($this->registrationDate);
+        $this->openRegistration();
     }
 
     private function initializeRegistrationTime(): void
@@ -89,6 +122,24 @@ new class extends Component
         $hospitalTime = now('Asia/Jakarta');
         $this->registrationDate = $hospitalTime->toDateString();
         $this->registrationTime = $hospitalTime->format('H:i:s');
+    }
+
+    public function applyVisitFilters(): void
+    {
+        try {
+            $this->applyVisitDateRange();
+        } catch (ValidationException $exception) {
+            $this->toastRegistrationError($exception->validator->errors()->first());
+
+            return;
+        }
+        $this->reset('selectedVisits');
+    }
+
+    public function updatedFilterSearch(): void
+    {
+        $this->rememberVisitSearch();
+        $this->reset('selectedVisits');
     }
 
     public function openRegistration(): void
@@ -102,7 +153,7 @@ new class extends Component
             $this->numberingInitialized = true;
         }
 
-        $this->modal('registration-input')->show();
+        $this->dispatch('registration-form-open');
     }
 
     public function saveRegistration(WriteKhanzaRegistration $writer): void
@@ -157,29 +208,36 @@ new class extends Component
             $data = $this->validatedRegistration();
             $writer->handle($data, $this->editingVisitNumber, $this->editingVisitVersion);
         } catch (ValidationException $exception) {
-            $this->confirmingVisitUpdate = false;
+            $this->closeUpdateConfirmation();
+            $this->toastRegistrationError($exception->validator->errors()->first());
 
-            throw $exception;
+            return;
         } catch (UniqueConstraintViolationException) {
-            $this->confirmingVisitUpdate = false;
-            $this->addError('visitNumber', 'No. Rawat sudah dipakai. Masukkan nomor lain.');
+            $this->closeUpdateConfirmation();
+            $this->toastRegistrationError('No. Rawat sudah dipakai. Masukkan nomor lain.');
 
             return;
         } catch (QueryException) {
-            $this->confirmingVisitUpdate = false;
-            $this->addError('saveRegistration', 'Registrasi tidak dapat disimpan ke Khanza. Periksa kembali sebelum mencoba lagi.');
+            $this->closeUpdateConfirmation();
+            $this->toastRegistrationError('Registrasi tidak dapat disimpan ke Khanza. Periksa kembali sebelum mencoba lagi.');
 
             return;
         }
 
+        $this->closeUpdateConfirmation();
         $this->resetRegistrationForm();
         unset($this->visits);
-        $this->modal('registration-input')->close();
+        $this->openRegistration();
         Flux::toast(
             heading: $editing ? 'Registrasi diperbarui' : 'Registrasi tersimpan',
             text: 'No. Rawat '.$data['visitNumber'].' telah '.($editing ? 'diperbarui' : 'tercatat').' di Khanza.',
             variant: $editing ? 'info' : 'success',
         );
+    }
+
+    private function toastRegistrationError(string $message): void
+    {
+        Flux::toast(heading: 'Periksa data registrasi', text: $message, variant: 'danger');
     }
 
     private function resetRegistrationForm(): void
@@ -188,6 +246,7 @@ new class extends Component
             'editingVisitNumber', 'editingVisitVersion', 'editingVisitStatus', 'confirmingVisitUpdate',
             'visitNumber', 'registrationNumber', 'doctorCode', 'clinicCode',
             'medicalRecordNumber', 'patientName', 'guarantor', 'payerCode',
+            'patientNik', 'patientAddress',
             'cardNumber', 'patientDefaults', 'patientSearchOpen', 'numberingInitialized',
             'registrationClockRunning',
         ]);
@@ -207,16 +266,16 @@ new class extends Component
                 ->first([
                     'visits.no_rawat', 'visits.no_reg', 'visits.tgl_registrasi', 'visits.jam_reg',
                     'visits.kd_dokter', 'visits.kd_poli', 'visits.no_rkm_medis', 'visits.p_jawab',
-                    'visits.kd_pj', 'visits.stts', 'patients.nm_pasien', 'patients.no_peserta',
+                    'visits.kd_pj', 'visits.stts', 'patients.nm_pasien', 'patients.no_peserta', 'patients.no_ktp', 'patients.alamat',
                 ]);
         } catch (QueryException) {
-            $this->addError('visitAction', 'Data kunjungan Khanza sementara tidak dapat dimuat.');
+            $this->toastRegistrationError('Data kunjungan Khanza sementara tidak dapat dimuat.');
 
             return;
         }
 
         if ($visit === null) {
-            $this->addError('visitAction', 'Kunjungan sudah tidak ditemukan di Khanza.');
+            $this->toastRegistrationError('Kunjungan sudah tidak ditemukan di Khanza.');
 
             return;
         }
@@ -234,6 +293,8 @@ new class extends Component
         $this->clinicCode = (string) $visit->kd_poli;
         $this->medicalRecordNumber = (string) $visit->no_rkm_medis;
         $this->patientName = trim((string) $visit->nm_pasien);
+        $this->patientNik = trim((string) $visit->no_ktp);
+        $this->patientAddress = trim((string) $visit->alamat);
         $this->guarantor = (string) $visit->p_jawab;
         $this->payerCode = (string) $visit->kd_pj;
         $this->cardNumber = trim((string) $visit->no_peserta) ?: '';
@@ -243,7 +304,7 @@ new class extends Component
             'cardNumber' => $this->cardNumber,
         ];
 
-        $this->modal('registration-input')->show();
+        $this->dispatch('registration-form-open');
     }
 
     public function confirmVisitUpdate(): void
@@ -251,67 +312,84 @@ new class extends Component
         Gate::authorize('manage-khanza-registration');
         abort_if($this->editingVisitNumber === null, 404);
         $this->confirmingVisitUpdate = true;
+        $this->modal('registration-update')->show();
         $this->dispatch('registration-focus', target: 'registration-cancel-update');
     }
 
     public function cancelVisitUpdate(): void
     {
-        $this->confirmingVisitUpdate = false;
+        if (! $this->confirmingVisitUpdate) {
+            return;
+        }
+        $this->closeUpdateConfirmation();
         $this->dispatch('registration-focus', target: 'registration-request-update');
     }
 
-    public function confirmVisitDeletion(string $visitNumber): void
+    private function closeUpdateConfirmation(): void
+    {
+        if ($this->confirmingVisitUpdate) {
+            $this->confirmingVisitUpdate = false;
+            $this->modal('registration-update')->close();
+        }
+    }
+
+    public function confirmVisitDeletion(?string $visitNumber = null): void
     {
         Gate::authorize('manage-khanza-registration');
-        $this->resetValidation('visitAction');
-
-        try {
-            $exists = DB::connection('khanza')->table('reg_periksa')->where('no_rawat', $visitNumber)->exists();
-        } catch (QueryException) {
-            $this->addError('visitAction', 'Data kunjungan Khanza sementara tidak dapat dimuat.');
-
-            return;
-        }
-
-        if (! $exists) {
-            $this->addError('visitAction', 'Kunjungan sudah tidak ditemukan di Khanza.');
+        $requested = $visitNumber === null ? $this->selectedVisits : [$visitNumber];
+        $visible = ($this->visits ?? collect())->pluck('no_rawat')->all();
+        $numbers = array_values(array_unique(array_filter($requested, fn (mixed $number): bool => is_string($number) && in_array($number, $visible, true))));
+        if ($numbers === [] || count($numbers) !== count($requested)) {
+            $this->toastRegistrationError('Centang kunjungan yang tersedia di daftar untuk dihapus.');
 
             return;
         }
 
-        $this->deletingVisitNumber = $visitNumber;
+        $this->deletingVisitNumbers = $numbers;
         $this->modal('registration-delete')->show();
     }
 
     public function deleteVisit(WriteKhanzaRegistration $writer): void
     {
         Gate::authorize('manage-khanza-registration');
-        abort_if($this->deletingVisitNumber === null, 403);
-        $this->resetValidation('visitAction');
-        $visitNumber = $this->deletingVisitNumber;
+        abort_if($this->deletingVisitNumbers === [], 403);
+        $numbers = $this->deletingVisitNumbers;
 
         try {
-            $writer->delete($visitNumber);
+            $writer->deleteMany($numbers);
+        } catch (ValidationException $exception) {
+            $this->cancelVisitDeletion();
+            $this->toastRegistrationError($exception->validator->errors()->first());
+
+            return;
         } catch (QueryException) {
-            $this->addError('visitAction', 'Kunjungan tidak dapat dihapus. Periksa data terkait di Khanza.');
+            $this->cancelVisitDeletion();
+            $this->toastRegistrationError('Kunjungan tidak dapat dihapus. Periksa data terkait di Khanza.');
 
             return;
         }
 
-        $this->reset('deletingVisitNumber');
+        $this->reset('deletingVisitNumbers');
+        $this->selectedVisits = array_values(array_filter($this->selectedVisits,
+            fn (mixed $number): bool => is_string($number) && ! in_array($number, $numbers, true)));
+        if (in_array($this->editingVisitNumber, $numbers, true)) {
+            $this->openRegistration();
+        }
         unset($this->visits);
         $this->modal('registration-delete')->close();
         Flux::toast(
             heading: 'Registrasi dihapus',
-            text: 'No. Rawat '.$visitNumber.' telah dihapus dari Khanza.',
+            text: count($numbers) === 1 ? 'No. Rawat '.$numbers[0].' telah dihapus dari Khanza.' : count($numbers).' registrasi telah dihapus dari Khanza.',
             variant: 'danger',
         );
     }
 
     public function cancelVisitDeletion(): void
     {
-        $this->reset('deletingVisitNumber');
-        $this->resetValidation('visitAction');
+        if ($this->deletingVisitNumbers !== []) {
+            $this->reset('deletingVisitNumbers');
+            $this->modal('registration-delete')->close();
+        }
     }
 
     public function updatedRegistrationDate(): void
@@ -337,10 +415,10 @@ new class extends Component
             if ($sequence <= 999999) {
                 $this->visitNumber = $datePrefix.sprintf('%06d', $sequence);
             } else {
-                $this->addError('visitNumber', 'Urutan No. Rawat sudah mencapai batas enam digit.');
+                $this->toastRegistrationError('Urutan No. Rawat sudah mencapai batas enam digit.');
             }
         } catch (QueryException) {
-            $this->addError('visitNumber', 'No. Rawat sementara tidak dapat diusulkan dari Khanza.');
+            $this->toastRegistrationError('No. Rawat sementara tidak dapat diusulkan dari Khanza.');
         }
 
         $this->updatedDoctorCode();
@@ -362,7 +440,7 @@ new class extends Component
                 ->value('kode_prefix'));
 
             if ($prefix === '') {
-                $this->addError('registrationNumber', 'Prefiks dokter belum tercatat di Khanza. No. Registrasi dapat diisi manual.');
+                $this->toastRegistrationError('Prefiks dokter belum tercatat di Khanza. No. Registrasi dapat diisi manual.');
 
                 return;
             }
@@ -374,14 +452,14 @@ new class extends Component
             $number = $prefix.'-'.sprintf('%03d', $this->nextNumber($numbers, '/(?:^|-)([0-9]{1,8})$/D'));
 
             if (mb_strlen($number) > 8) {
-                $this->addError('registrationNumber', 'Prefiks dan urutan melebihi batas delapan karakter No. Registrasi.');
+                $this->toastRegistrationError('Prefiks dan urutan melebihi batas delapan karakter No. Registrasi.');
 
                 return;
             }
 
             $this->registrationNumber = $number;
         } catch (QueryException) {
-            $this->addError('registrationNumber', 'No. Registrasi sementara tidak dapat diusulkan dari Khanza.');
+            $this->toastRegistrationError('No. Registrasi sementara tidak dapat diusulkan dari Khanza.');
         }
     }
 
@@ -414,16 +492,22 @@ new class extends Component
 
     public function openPatientSearch(): void
     {
-        $this->reset('patientSearch');
+        $this->reset(['patientSearch', 'patientFormOpen', 'editingPatientNumber', 'patientForm', 'checkedPatients', 'patientsPendingDelete']);
         $this->resetValidation('medicalRecordNumber');
         $this->resetPage('patientPage');
         $this->patientSearchOpen = true;
+        $this->modal('registration-patient-search')->show();
         $this->dispatch('registration-focus', target: 'registration-patient-search');
     }
 
     public function closePatientSearch(): void
     {
+        if (! $this->patientSearchOpen) {
+            return;
+        }
         $this->patientSearchOpen = false;
+        $this->reset(['patientFormOpen', 'editingPatientNumber', 'patientForm', 'checkedPatients', 'patientsPendingDelete']);
+        $this->modal('registration-patient-search')->close();
         $this->resetValidation('medicalRecordNumber');
         $this->dispatch('registration-focus', target: 'registration-open-patient-search');
     }
@@ -431,31 +515,42 @@ new class extends Component
     public function selectPatient(string $medicalRecordNumber): void
     {
         abort_unless($this->patientSearchOpen, 404);
+        $this->loadPatientIntoRegistration($medicalRecordNumber);
+    }
 
-        Validator::make(
+    private function loadPatientIntoRegistration(string $medicalRecordNumber, bool $close = true): void
+    {
+        $validation = Validator::make(
             ['medicalRecordNumber' => $medicalRecordNumber],
             ['medicalRecordNumber' => ['required', 'string', 'max:15']],
-        )->validate();
+        );
+        if ($validation->fails()) {
+            $this->toastRegistrationError($validation->errors()->first());
+
+            return;
+        }
 
         try {
             $patient = DB::connection('khanza')->table('pasien')
-                ->select('no_rkm_medis', 'nm_pasien', 'namakeluarga', 'kd_pj', 'no_peserta')
+                ->select('no_rkm_medis', 'nm_pasien', 'namakeluarga', 'kd_pj', 'no_peserta', 'no_ktp', 'alamat')
                 ->where('no_rkm_medis', $medicalRecordNumber)
                 ->first();
         } catch (QueryException) {
-            $this->addError('medicalRecordNumber', 'Data pasien Khanza sementara tidak dapat diakses.');
+            $this->toastRegistrationError('Data pasien Khanza sementara tidak dapat diakses.');
 
             return;
         }
 
         if ($patient === null) {
-            $this->addError('medicalRecordNumber', 'Pasien tidak ditemukan. Pilih pasien lain.');
+            $this->toastRegistrationError('Pasien tidak ditemukan. Pilih pasien lain.');
 
             return;
         }
 
         $this->medicalRecordNumber = $patient->no_rkm_medis;
         $this->patientName = trim((string) $patient->nm_pasien);
+        $this->patientNik = trim((string) $patient->no_ktp);
+        $this->patientAddress = trim((string) $patient->alamat);
         $cardNumber = trim((string) $patient->no_peserta);
 
         $defaults = [
@@ -472,7 +567,11 @@ new class extends Component
 
         $this->patientDefaults = $defaults;
         $this->resetValidation('medicalRecordNumber');
+        if (! $close) {
+            return;
+        }
         $this->patientSearchOpen = false;
+        $this->modal('registration-patient-search')->close();
 
         $focus = match (true) {
             $this->doctorCode === '' => 'registration-doctor',
@@ -483,6 +582,187 @@ new class extends Component
         };
 
         $this->dispatch('registration-focus', target: $focus);
+    }
+
+    public function beginPatientForm(ManageRegistrationPatients $writer, ?string $number = null): void
+    {
+        Gate::authorize('manage-khanza-registration');
+        abort_unless($this->patientSearchOpen, 404);
+        try {
+            if ($this->patientFormOptions === null) {
+                $this->toastRegistrationError('Pilihan data pasien Khanza sementara tidak dapat dimuat.');
+
+                return;
+            }
+            $this->patientForm = $writer->form($number);
+        } catch (ValidationException $exception) {
+            $this->toastRegistrationError($exception->validator->errors()->first());
+
+            return;
+        } catch (QueryException) {
+            $this->toastRegistrationError('Form pasien belum dapat dibuka. Periksa data dan pengaturan nomor RM di Khanza.');
+
+            return;
+        }
+        $this->editingPatientNumber = $number;
+        $this->reset('patientRegionIds');
+        $this->reset('usePatientAddressForGuarantor');
+        $this->patientFormOpen = true;
+        $this->dispatch('registration-focus', target: 'patient-form-name');
+    }
+
+    public function cancelPatientForm(): void
+    {
+        $this->reset(['patientFormOpen', 'editingPatientNumber', 'patientForm', 'patientRegionIds', 'patientsPendingDelete']);
+    }
+
+    public function updatedPatientRegionIds(mixed $value, ?string $level): void
+    {
+        $index = array_search($level, self::PATIENT_REGIONS, true);
+        if ($index === false) {
+            return;
+        }
+
+        foreach (array_slice(self::PATIENT_REGIONS, $index + 1) as $child) {
+            unset($this->patientRegionIds[$child]);
+        }
+    }
+
+    #[Computed]
+    public function patientRegionOptions(): array
+    {
+        $options = [];
+        $parent = null;
+        try {
+            foreach (self::PATIENT_REGIONS as $level) {
+                $options[$level] = app(KioskRegions::class)->options($level, $parent);
+                $selected = $this->patientRegionIds[$level] ?? null;
+                if (! is_string($selected) || ! in_array($selected, array_map('strval', array_column($options[$level], 'id')), true)) {
+                    break;
+                }
+                $parent = $selected;
+            }
+        } catch (\Throwable) {
+            $this->toastRegistrationError('Daftar wilayah belum dapat dimuat. Coba kembali.');
+        }
+
+        return $options;
+    }
+
+    public function savePatient(ManageRegistrationPatients $writer, KioskRegions $regions): void
+    {
+        Gate::authorize('manage-khanza-registration');
+        abort_unless($this->patientSearchOpen && $this->patientFormOpen, 404);
+        $editing = $this->editingPatientNumber !== null;
+        try {
+            $form = $this->patientForm;
+            if (array_filter($this->patientRegionIds) !== []) {
+                $ids = Validator::make($this->patientRegionIds, [
+                    'provinces' => ['required', 'string', 'digits:2'], 'regencies' => ['required', 'string', 'digits:4'],
+                    'districts' => ['required', 'string', 'digits:7'], 'villages' => ['required', 'string', 'digits:10'],
+                ], [
+                    '*.required' => 'Lengkapi pilihan wilayah sampai kelurahan/desa.',
+                    '*.digits' => 'Pilihan wilayah tidak valid.',
+                ])->validate();
+
+                try {
+                    $address = $regions->address([
+                        'province_id' => $ids['provinces'], 'regency_id' => $ids['regencies'],
+                        'district_id' => $ids['districts'], 'village_id' => $ids['villages'], 'alamat_detail' => '',
+                    ]);
+                } catch (ValidationException $exception) {
+                    throw $exception;
+                } catch (\Throwable) {
+                    $this->toastRegistrationError('Pilihan wilayah belum dapat diverifikasi. Coba kembali.');
+
+                    return;
+                }
+
+                foreach (['province', 'regency', 'district', 'village'] as $field) {
+                    $form[$field] = $address[$field.'_name'];
+                }
+            }
+            if ($this->usePatientAddressForGuarantor) {
+                foreach (['alamatpj' => 'alamat', 'propinsipj' => 'province', 'kabupatenpj' => 'regency',
+                    'kecamatanpj' => 'district', 'kelurahanpj' => 'village'] as $guarantorField => $patientField) {
+                    $form[$guarantorField] = $form[$patientField] ?? '';
+                }
+            }
+            $number = $writer->save($form, $this->editingPatientNumber);
+        } catch (ValidationException $exception) {
+            $this->toastRegistrationError($exception->validator->errors()->first());
+
+            return;
+        } catch (QueryException) {
+            $this->toastRegistrationError('Data pasien belum dapat disimpan ke Khanza. Periksa kembali isian dan nomor RM.');
+
+            return;
+        }
+        $this->cancelPatientForm();
+        $this->reset('checkedPatients');
+        $this->patientSearch = $number;
+        $this->resetPage('patientPage');
+        unset($this->patients, $this->visits);
+        $this->loadPatientIntoRegistration($number, close: false);
+        Flux::toast(heading: $editing ? 'Data pasien diperbarui' : 'Pasien baru tersimpan', text: 'No. Rekam Medis '.$number, variant: 'success');
+    }
+
+    #[Computed]
+    public function patientFormOptions(): ?array
+    {
+        try {
+            return app(ManageRegistrationPatients::class)->options();
+        } catch (QueryException) {
+            return null;
+        }
+    }
+
+    public function confirmPatientDeletion(): void
+    {
+        Gate::authorize('manage-khanza-registration');
+        abort_unless($this->patientSearchOpen && ! $this->patientFormOpen, 404);
+        $selection = Validator::make(['records' => $this->checkedPatients], [
+            'records' => ['required', 'array', 'list', 'max:100'], 'records.*' => ['required', 'string', 'max:15', 'distinct'],
+        ]);
+        if ($selection->fails()) {
+            $this->toastRegistrationError('Centang pasien yang ingin dihapus (maksimal 100).');
+
+            return;
+        }
+        $this->patientsPendingDelete = $selection->validated()['records'];
+    }
+
+    public function cancelPatientDeletion(): void
+    {
+        $this->reset('patientsPendingDelete');
+    }
+
+    public function deletePatients(ManageRegistrationPatients $writer): void
+    {
+        Gate::authorize('manage-khanza-registration');
+        abort_unless($this->patientSearchOpen && $this->patientsPendingDelete !== [], 404);
+        try {
+            $writer->delete($this->patientsPendingDelete);
+        } catch (ValidationException $exception) {
+            $this->cancelPatientDeletion();
+            $this->toastRegistrationError($exception->validator->errors()->first());
+
+            return;
+        } catch (QueryException) {
+            $this->cancelPatientDeletion();
+            $this->toastRegistrationError('Data pasien tidak dapat dihapus. Periksa data terkait di Khanza.');
+
+            return;
+        }
+        $count = count($this->patientsPendingDelete);
+        if (in_array($this->medicalRecordNumber, $this->patientsPendingDelete, true)) {
+            $this->reset(['medicalRecordNumber', 'patientName', 'patientNik', 'patientAddress', 'patientDefaults',
+                'guarantor', 'payerCode', 'cardNumber']);
+        }
+        $this->reset(['patientsPendingDelete', 'checkedPatients']);
+        $this->resetPage('patientPage');
+        unset($this->patients);
+        Flux::toast(heading: 'Data pasien dihapus', text: $count.' data pasien telah dihapus.', variant: 'danger');
     }
 
     #[Computed]
@@ -501,6 +781,8 @@ new class extends Component
                 ->orderBy('no_rkm_medis')
                 ->paginate(10, pageName: 'patientPage');
         } catch (QueryException) {
+            $this->toastRegistrationError('Daftar pasien Khanza sementara tidak dapat dimuat.');
+
             return null;
         }
     }
@@ -531,7 +813,6 @@ new class extends Component
 
         try {
             $options['payers'] = DB::connection('khanza')->table('penjab')
-                ->where(fn ($query) => $query->where('status', '1')->orWhere('kd_pj', $this->payerCode))
                 ->orderBy('png_jawab')
                 ->pluck('png_jawab', 'kd_pj');
 

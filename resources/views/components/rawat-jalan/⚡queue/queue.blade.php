@@ -17,7 +17,7 @@
     @if ($visits === null)
         <flux:text role="status" class="px-[15px] pb-2.5">Daftar rawat jalan Khanza sementara tidak dapat dimuat.</flux:text>
     @else
-        <flux:table aria-labelledby="outpatient-list-title" class="compact-table striped-table table-auto!" container:class="visit-table-container">
+        <flux:table aria-labelledby="outpatient-list-title" class="compact-table striped-table table-auto! [&_[data-flux-column]]:py-1 [&_[data-flux-cell]]:h-7 [&_[data-flux-cell]]:py-0.5" container:class="visit-table-container">
             <flux:table.columns sticky>
                 @can('view-khanza-cppt')
                     <flux:table.column><span class="sr-only">Pilih pasien</span></flux:table.column>
@@ -26,6 +26,7 @@
                 <flux:table.column>Nama Dokter</flux:table.column>
                 <flux:table.column>No. RM</flux:table.column>
                 <flux:table.column>Nama Pasien</flux:table.column>
+                <flux:table.column>No. Rawat</flux:table.column>
                 <flux:table.column>Poliklinik</flux:table.column>
                 <flux:table.column>Jenis Bayar</flux:table.column>
                 <flux:table.column>Status</flux:table.column>
@@ -70,7 +71,15 @@
                                 {{ $visit->no_rkm_medis ?? '—' }}
                             @endif
                         </flux:table.cell>
-                        <flux:table.cell><span class="font-[550] text-workspace-heading dark:text-slate-200">{{ $visit->nm_pasien ?? '—' }}</span></flux:table.cell>
+                        <flux:table.cell>
+                            <span @class([
+                                'font-[550]',
+                                'text-red-700 dark:text-red-300' => filled($visit->peserta_prolanis) && filled($visit->peserta_prb),
+                                'text-green-700 dark:text-green-300' => filled($visit->peserta_prolanis) && blank($visit->peserta_prb),
+                                'text-workspace-heading dark:text-slate-200' => blank($visit->peserta_prolanis),
+                            ])>{{ $visit->nm_pasien ?? '—' }}</span>
+                        </flux:table.cell>
+                        <flux:table.cell class="whitespace-nowrap tabular-nums">{{ $visit->no_rawat }}</flux:table.cell>
                         <flux:table.cell>{{ $visit->nm_poli ?? '—' }}</flux:table.cell>
                         <flux:table.cell>{{ $visit->png_jawab ?? '—' }}</flux:table.cell>
                         <flux:table.cell>{{ $visit->stts ?? '—' }}</flux:table.cell>
@@ -79,7 +88,7 @@
                         <flux:table.cell>{{ filled($visit->peserta_prb) ? $visit->peserta_prb : '—' }}</flux:table.cell>
                         <flux:table.cell align="end" sticky class="bg-white dark:bg-zinc-900">
                             <flux:dropdown position="bottom" align="end">
-                                <flux:button type="button" size="xs" variant="ghost" icon="ellipsis-horizontal" aria-label="Aksi kunjungan {{ $visit->no_rawat }}" class="enabled:cursor-pointer" />
+                                <flux:button type="button" size="xs" variant="ghost" icon="ellipsis-horizontal" aria-label="Aksi kunjungan {{ $visit->no_rawat }}" class="size-6! enabled:cursor-pointer" />
                                 <flux:menu>
                                     <flux:menu.item icon="x-circle" variant="danger" disabled>Batalkan antrean BPJS</flux:menu.item>
                                     <flux:menu.item icon="building-office-2" disabled>Kamar Inap</flux:menu.item>
@@ -89,7 +98,7 @@
                     </flux:table.row>
                 @empty
                     <flux:table.row>
-                        <flux:table.cell :colspan="auth()->user()->can('view-khanza-cppt') ? 12 : 11" class="py-5">Tidak ada kunjungan rawat jalan yang sesuai dengan filter.</flux:table.cell>
+                        <flux:table.cell :colspan="auth()->user()->can('view-khanza-cppt') ? 13 : 12" class="py-5">Tidak ada kunjungan rawat jalan yang sesuai dengan filter.</flux:table.cell>
                     </flux:table.row>
                 @endforelse
             </flux:table.rows>

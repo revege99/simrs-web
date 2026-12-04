@@ -15,8 +15,14 @@ class SavePcareBridging
 {
     public function __construct(private PcareClient $pcare) {}
 
-    public function submit(array $input, array $context, bool $withVisit, ?string $referral, int $tacc, string $reason): string
+    public function submit(array $input, array $context, bool $withVisit, ?string $referral, int $tacc, string $reason, ?array $edit = null): string
     {
+        if ($edit !== null) {
+            $withVisit = true;
+            $input['tglDaftar'] = $edit['date'];
+            $input['kunjSakit'] = 'true';
+            $input['kdTkp'] = '10';
+        }
         $fields = [
             'tglDaftar' => ['required', 'date_format:Y-m-d'],
             'kunjSakit' => ['required', Rule::in(['true', 'false'])],
@@ -70,10 +76,10 @@ class SavePcareBridging
         $form = $validation->validated();
         $card = $context['card'];
         $provider = $context['provider'];
-        if (! preg_match('/^[0-9]{13}$/D', $card) || ! preg_match('/^[A-Za-z0-9]{1,15}$/D', $provider)
+        if (! preg_match('/^[0-9]{13}$/D', $card) || ($edit === null && (! preg_match('/^[A-Za-z0-9]{1,15}$/D', $provider)
             || blank($context['poliCode']) || mb_strlen($context['poliCode']) > 5
             || blank($context['poliName']) || mb_strlen($context['poliName']) > 50
-            || blank($context['identity']['nm_pasien']) || mb_strlen($context['identity']['nm_pasien']) > 40) {
+            || blank($context['identity']['nm_pasien']) || mb_strlen($context['identity']['nm_pasien']) > 40))) {
             $this->fail('Pastikan kartu dan kode provider peserta terverifikasi serta poli sudah dipetakan ke PCare.');
         }
 
@@ -107,11 +113,14 @@ class SavePcareBridging
         }
         $routing = $this->referral($referral, $context, $form);
         $taccNames = [-1 => 'Tanpa TACC', 1 => 'Time', 2 => 'Age', 3 => 'Complication', 4 => 'Comorbidity'];
+        if ($edit !== null) {
+            $taccNames[0] = 'Tanpa TACC';
+        }
         if (! isset($taccNames[$tacc])) {
             $this->fail('Pilih TACC yang tersedia.');
         }
         $reason = match ($tacc) {
-            -1 => null,
+            -1, 0 => null,
             3 => $form['kode-diagnosa-1'].' - '.$form['diagnosa-1'],
             default => trim($reason),
         };
@@ -123,7 +132,7 @@ class SavePcareBridging
             'noKunjungan' => null, 'noKartu' => $card, 'tglDaftar' => $registration['tglDaftar'],
             'kdPoli' => $routing['special'] ? null : $context['poliCode'], 'keluhan' => $complaint,
             'kdSadar' => $form['kode-kesadaran'], ...$metrics,
-            'kdStatusPulang' => $referral === null ? '3' : '4',
+            'kdStatusPulang' => $edit['statusCode'] ?? ($referral === null ? '3' : '4'),
             'tglPulang' => $this->apiDate($form['tglPulang']), 'kdDokter' => $form['kode-tenaga-medis'],
             'kdDiag1' => $form['kode-diagnosa-1'],
             'kdDiag2' => blank($form['kode-diagnosa-2'] ?? null) ? null : $form['kode-diagnosa-2'],
@@ -139,7 +148,7 @@ class SavePcareBridging
             'tglDaftar' => $form['tglDaftar'], 'noKartu' => $card, 'kdPoli' => $visit['kdPoli'],
             'nmPoli' => $context['poliName'], 'keluhan' => $complaint, 'kdSadar' => $visit['kdSadar'],
             'nmSadar' => $form['kesadaran'], ...$metrics, 'kdStatusPulang' => $visit['kdStatusPulang'],
-            'nmStatusPulang' => $referral === null ? 'Berobat Jalan' : 'Rujuk Lanjut', 'tglPulang' => $form['tglPulang'],
+            'nmStatusPulang' => $edit['statusName'] ?? ($referral === null ? 'Berobat Jalan' : 'Rujuk Lanjut'), 'tglPulang' => $form['tglPulang'],
             'kdDokter' => $visit['kdDokter'], 'nmDokter' => $form['tenaga-medis'],
             'kdDiag1' => $visit['kdDiag1'], 'nmDiag1' => $form['diagnosa-1'],
             'kdDiag2' => $form['kode-diagnosa-2'] ?? null, 'nmDiag2' => $form['diagnosa-2'] ?? null,
@@ -161,7 +170,41 @@ class SavePcareBridging
             $row += ['kdTACC' => $tacc, 'nmTACC' => $taccNames[$tacc], 'alasanTACC' => $reason] + $routing['row'];
         }
 
+        if ($edit !== null) {
+            if ($edit['table'] !== $routing['table'] || ! PcareClient::validBridgingIdentifier('noKunjungan', $edit['number'])) {
+                $this->fail('Jenis rujukan dan nomor kunjungan harus sesuai dengan riwayat PCare.');
+            }
+            $visit['noKunjungan'] = $edit['number'];
+            unset($visit['tglDaftar'], $visit['kdPoli'], $row['tglDaftar'], $row['kdPoli'], $row['nmPoli'], $row['noKartu'], $row['status']);
+
+            return $this->updateVisit($context['identity']['no_rawat'], $card, $edit, $visit, $row);
+        }
+
         return $this->handle($context['identity'], $registration, $registrationRow, $visit, $routing['table'], $row);
+    }
+
+    private function updateVisit(string $noRawat, string $card, array $edit, array $payload, array $values): string
+    {
+        $lock = Cache::lock('pcare-bridging:'.$noRawat, 720);
+        $result = $lock->get(function () use ($noRawat, $card, $edit, $payload, $values): string {
+            $record = DB::connection('khanza')->table($edit['table'])->where([
+                'no_rawat' => $noRawat, 'noKunjungan' => $edit['number'], 'noKartu' => $card,
+            ]);
+            if (! (clone $record)->exists()) {
+                $this->fail('Riwayat PCare sudah berubah. Buka ulang data sebelum mengedit.');
+            }
+
+            $this->send('kunjungan', $payload, function () use ($record, $values): void {
+                $record->update($values);
+            }, 'PUT');
+
+            return 'Perubahan kunjungan PCare tersimpan.';
+        });
+        if ($result === false) {
+            $this->fail('No. Rawat ini sedang diproses. Tunggu proses selesai sebelum mencoba lagi.');
+        }
+
+        return $result;
     }
 
     private function referral(?string $type, array $context, array $form): array
@@ -301,7 +344,7 @@ class SavePcareBridging
         return $table === 'pcare_kunjungan_umum' ? 'Kunjungan PCare tersimpan.' : 'Rujukan PCare tersimpan.';
     }
 
-    private function send(string $endpoint, array $payload, callable $persist): void
+    private function send(string $endpoint, array $payload, callable $persist, string $method = 'POST'): void
     {
         try {
             $this->pcare->ensureConfigured();
@@ -311,7 +354,8 @@ class SavePcareBridging
         $reference = (string) Str::uuid();
         $log = [
             'reference' => $reference, 'user_id' => auth()->id(), 'client_ip' => request()->ip(), 'service' => 'PCare',
-            'operation' => 'CPPT '.$endpoint, 'method' => 'POST', 'url' => '{base-url}/'.$endpoint,
+            'operation' => $method === 'PUT' ? 'CPPT edit kunjungan' : 'CPPT '.$endpoint,
+            'method' => $method, 'url' => '{base-url}/'.$endpoint,
             'headers' => '{}', 'created_at' => now(),
         ];
         $stage = ucfirst($endpoint);
@@ -320,9 +364,9 @@ class SavePcareBridging
         $result = [];
         $outcome = 'uncertain';
         try {
-            $result = $this->pcare->postBridging($endpoint, $payload, function (array $trace) use (&$log): void {
+            $result = $this->pcare->sendBridging($endpoint, $payload, function (array $trace) use (&$log): void {
                 $log = array_replace($log, $trace);
-            });
+            }, $method);
             $identifier = $result['identifier'];
             if ($result['state'] === 'duplicate' && $endpoint === 'pendaftaran') {
                 $identifier = $this->pcare->findBridgingRegistration($payload['noKartu'], $payload['kdPoli'], $payload['tglDaftar']);

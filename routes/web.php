@@ -57,6 +57,8 @@ Route::middleware(['auth', EnsureKhanzaIdentity::class, 'verified'])->group(func
     })->name('dashboard.wallpaper');
     Route::get('menu/stok-opname', StockOpnameController::class);
     Route::get('menu/stok-opname/inventory', [StockOpnameController::class, 'inventory'])->name('stock-opname.inventory');
+    Route::view('menu/waktu-tunggu-pcare', 'module', ['module' => ['label' => 'Waktu Tunggu PCare']])
+        ->can('view-khanza-cppt')->name('pcare.waiting-time');
     Route::get('menu/{menu}', function (string $menu, KhanzaMenu $menus): View {
         abort_unless(config("simrs.additional_menus.$menu") !== null, 404);
         abort_unless(isset($menus->visible(auth()->user())[$menu]), 403);

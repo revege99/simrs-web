@@ -6,13 +6,16 @@ use Flux\Flux;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 new class extends Component
 {
-    use FiltersKhanzaVisits;
+    use FiltersKhanzaVisits {
+        applyVisitFilters as private applyVisitDateRange;
+    }
 
     public string $selectedVisit = '';
 
@@ -40,7 +43,13 @@ new class extends Component
             return;
         }
         abort_unless(auth()->user()->khanza_doctor_code === null || auth()->user()->khanza_doctor_code === $scope->kd_dokter, 403);
-        $candidate = $queue->candidate($mode, $scope->kd_dokter, $scope->kd_poli, $selected?->no_rawat);
+        try {
+            $candidate = $queue->announce($mode, $scope->kd_dokter, $scope->kd_poli, $selected?->no_rawat);
+        } catch (QueryException) {
+            Flux::toast(heading: 'Panggilan belum terkirim', text: 'Data antrean Khanza sementara tidak dapat diakses.', variant: 'danger');
+
+            return;
+        }
         if ($candidate === null) {
             $this->addError('queueCall', 'Tidak ada pasien yang bisa dipanggil pada antrean ini.');
 
@@ -81,6 +90,15 @@ new class extends Component
     public function mount(): void
     {
         $this->initializeVisitFilters(now('Asia/Jakarta')->toDateString());
+    }
+
+    public function applyVisitFilters(): void
+    {
+        try {
+            $this->applyVisitDateRange();
+        } catch (ValidationException $exception) {
+            Flux::toast(heading: 'Periksa filter rawat jalan', text: $exception->validator->errors()->first(), variant: 'danger');
+        }
     }
 
     #[Computed]

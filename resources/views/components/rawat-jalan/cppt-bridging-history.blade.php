@@ -11,6 +11,28 @@
             <span wire:loading wire:target="openBridgingForm">Memeriksa peserta…</span>
         </flux:button>
     </div>
+    <ol aria-label="Tahapan bridging kunjungan ini" class="my-2 flex items-center gap-1 overflow-x-auto pb-1 sm:gap-2">
+        @foreach ($this->bridgingProgress as $stage => $recorded)
+            <li class="flex flex-1 items-center gap-1 last:flex-none sm:gap-2">
+                <span class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-workspace-line bg-white px-2 py-1 text-compact-table font-semibold text-workspace-heading dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
+                    @if ($recorded === true)
+                        <flux:icon.check-circle variant="solid" aria-hidden="true" class="size-4 text-green-700 dark:text-green-400" />
+                        <span class="sr-only">{{ $stage }}: Sudah tercatat</span>
+                    @elseif ($recorded === false)
+                        <flux:icon.x-circle variant="solid" aria-hidden="true" class="size-4 text-red-600 dark:text-red-400" />
+                        <span class="sr-only">{{ $stage }}: Belum tercatat</span>
+                    @else
+                        <flux:icon.question-mark-circle aria-hidden="true" class="size-4 text-amber-700 dark:text-amber-400" />
+                        <span class="sr-only">{{ $stage }}: Status tidak tersedia</span>
+                    @endif
+                    <span aria-hidden="true">{{ $stage }}</span>
+                </span>
+                @unless ($loop->last)
+                    <span aria-hidden="true" class="h-px min-w-2 flex-1 bg-workspace-line dark:bg-zinc-600"></span>
+                @endunless
+            </li>
+        @endforeach
+    </ol>
     <form wire:submit="filterBridgingHistory" class="compact-form mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-compact-table">
         <div role="group" aria-label="Rentang tanggal riwayat" class="flex flex-wrap items-center gap-1.5">
             <span class="font-medium">Tanggal</span>
@@ -34,6 +56,9 @@
                     @foreach (['Tanggal', 'Jenis', 'No. Kunjungan', 'Poli'] as $label)
                         <flux:table.column>{{ $label }}</flux:table.column>
                     @endforeach
+                    @if ($this->canSavePcareBridging)
+                        <flux:table.column align="end">Aksi</flux:table.column>
+                    @endif
                 </flux:table.columns>
                 <flux:table.rows>
                     @forelse ($history as $record)
@@ -49,9 +74,17 @@
                             </flux:table.cell>
                             <flux:table.cell>{{ $record->noKunjungan ?: '—' }}</flux:table.cell>
                             <flux:table.cell>{{ $record->nmPoli ?: '—' }}</flux:table.cell>
+                            @if ($this->canSavePcareBridging)
+                                <flux:table.cell align="end">
+                                    <flux:button type="button" size="xs" icon="pencil-square" variant="ghost"
+                                        :aria-label="'Edit kunjungan '.$record->noKunjungan" :disabled="blank($record->noKunjungan)"
+                                        wire:click.stop="openBridgingEdit(@js($record->record_type), @js($record->no_rawat))"
+                                        class="size-6! text-amber-700! enabled:cursor-pointer dark:text-amber-300!" />
+                                </flux:table.cell>
+                            @endif
                         </flux:table.row>
                     @empty
-                        <flux:table.row><flux:table.cell colspan="4">Belum ada riwayat PCare untuk pasien ini.</flux:table.cell></flux:table.row>
+                        <flux:table.row><flux:table.cell :colspan="$this->canSavePcareBridging ? 5 : 4">Belum ada riwayat PCare untuk pasien ini.</flux:table.cell></flux:table.row>
                     @endforelse
                 </flux:table.rows>
             </flux:table>
@@ -104,9 +137,9 @@
 <flux:modal name="cppt-bridging-data" :closable="false" :dismissible="false" :escapable="false"
     wire:close="closeBridgingForm" aria-labelledby="cppt-bridging-modal-heading" class="w-full max-w-5xl! overflow-hidden! p-0!">
     @if ($bridgingFormOpen)
-        <div class="flex max-h-[90dvh] flex-col">
+        <div wire:key="cppt-bridging-form-{{ $editingBridgingVisit['number'] ?? 'new' }}" class="flex max-h-[90dvh] flex-col">
             <header class="flex shrink-0 items-center justify-between gap-2 border-b border-workspace-line bg-white px-4 py-2 dark:border-zinc-700 dark:bg-zinc-900">
-                <flux:heading id="cppt-bridging-modal-heading">Data Bridging</flux:heading>
+                <flux:heading id="cppt-bridging-modal-heading">{{ $editingBridgingVisit === null ? 'Data Bridging' : 'Edit Kunjungan PCare' }}</flux:heading>
                 <flux:modal.close>
                     <flux:button type="button" size="sm" icon="x-mark" variant="ghost" aria-label="Tutup Data Bridging" class="cursor-pointer" />
                 </flux:modal.close>
@@ -115,19 +148,33 @@
                 @if ($bridgingParticipantNotice !== null)
                     <p role="status" class="mb-3 rounded-md bg-amber-50 px-3 py-2 text-compact-table text-amber-900 dark:bg-amber-950 dark:text-amber-200">{{ $bridgingParticipantNotice }}</p>
                 @endif
-                <x-cppt-bridging-form :visit="$visit" :visit-number="$visitNumber" :exam-date="$examDate" :prefill="$this->bridgingPrefill"
+                <x-cppt-bridging-form :visit="$visit" :visit-number="$editingBridgingVisit['visit'] ?? $visitNumber" :exam-date="$examDate" :prefill="$this->bridgingPrefill"
                     :participant="$bridgingParticipant" :subspecialist="$referralSubspecialist" :provider="$referralProvider"
-                    :special-referral-options="$this->specialReferralOptions" :blood-disorder-options="$this->bloodDisorderOptions" />
+                    :special-referral-options="$this->specialReferralOptions" :blood-disorder-options="$this->bloodDisorderOptions" :edit="$editingBridgingVisit" />
             </div>
             <footer class="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-workspace-line px-4 py-2 dark:border-zinc-700">
-                <flux:button type="submit" form="cppt-bridging-save" size="xs" icon="check" variant="primary"
-                    wire:loading.attr="disabled" wire:target="savePcareBridging" :disabled="!$this->canSavePcareBridging"
-                    class="enabled:cursor-pointer">
-                    <span wire:loading.remove wire:target="savePcareBridging">Simpan</span>
-                    <span wire:loading wire:target="savePcareBridging">Mengirim…</span>
-                </flux:button>
+                @if ($editingBridgingVisit === null)
+                    <flux:button type="submit" form="cppt-bridging-save" size="xs" icon="check" variant="primary"
+                        wire:loading.attr="disabled" wire:target="savePcareBridging" :disabled="!$this->canSavePcareBridging"
+                        class="enabled:cursor-pointer">Simpan</flux:button>
+                @else
+                    <flux:button type="submit" form="cppt-bridging-save" size="xs" icon="pencil-square"
+                        wire:loading.attr="disabled" wire:target="preparePcareBridgingEdit,confirmPcareBridgingEdit"
+                        :disabled="!$this->canSavePcareBridging"
+                        class="border-amber-300! text-compact-table! text-amber-700! enabled:cursor-pointer dark:text-amber-300!">Edit</flux:button>
+                @endif
             </footer>
         </div>
+    @endif
+</flux:modal>
+
+<flux:modal name="cppt-bridging-edit-confirmation" :closable="false" wire:close="cancelPcareBridgingEdit"
+    aria-labelledby="cppt-bridging-edit-confirmation-title" class="w-full max-w-[25rem]! p-4 sm:p-5">
+    @if ($pendingBridgingEdit !== null && $editingBridgingVisit !== null)
+        <x-action-confirmation heading-id="cppt-bridging-edit-confirmation-title" heading="Konfirmasi perubahan"
+            confirm-label="Ya, ganti" confirm-action="confirmPcareBridgingEdit" cancel-action="cancelPcareBridgingEdit">
+            Apakah Anda yakin ingin mengubah kunjungan PCare <strong>{{ $editingBridgingVisit['number'] }}</strong>?
+        </x-action-confirmation>
     @endif
 </flux:modal>
 

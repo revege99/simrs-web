@@ -281,7 +281,7 @@
                         this.error = 'Masukkan ' + length + ' digit sesuai jenis identitas.';
                         return;
                     }
-                    return this.send(@js(route('kiosk.lookup', absolute: false)), {
+                    return this.send(@js(request()->getBaseUrl().route('kiosk.lookup', absolute: false)), {
                         mode: this.mode, jenis: this.identityType, nomor: this.number,
                     }, (data) => {
                         this.participant = data.participant;
@@ -294,7 +294,7 @@
                 async continueParticipant() {
                     if (this.rm) return this.loadSelection();
                     if (!this.address.no_rkm_medis) {
-                        await this.send(@js(route('kiosk.patient.prepare', absolute: false)), {}, (data) => {
+                        await this.send(@js(request()->getBaseUrl().route('kiosk.patient.prepare', absolute: false)), {}, (data) => {
                             this.address.no_rkm_medis = data.no_rkm_medis;
                         });
                         if (!this.address.no_rkm_medis) return;
@@ -316,28 +316,28 @@
                     const field = this.addressFields[index];
                     const parent = index === 0 ? null : this.address[this.addressFields[index - 1].name];
                     this.regionError = index;
-                    await this.send(@js(route('kiosk.regions', absolute: false)), { level: field.level, parent }, (data) => {
+                    await this.send(@js(request()->getBaseUrl().route('kiosk.regions', absolute: false)), { level: field.level, parent }, (data) => {
                         this.regionOptions[field.level] = data.options;
                         this.regionError = null;
                     });
                 },
                 retryRegion() { return this.loadRegions(this.regionError); },
                 loadSelection() {
-                    return this.send(@js(route('kiosk.selection', absolute: false)), {}, (options) => {
+                    return this.send(@js(request()->getBaseUrl().route('kiosk.selection', absolute: false)), {}, (options) => {
                         this.selection = options;
                         this.$nextTick(() => { this.choice.kd_pj = this.selection.payers[0]?.kd_pj ?? ''; });
                         this.step = 3;
                     });
                 },
                 async createPatient() {
-                    await this.send(@js(route('kiosk.patient.create', absolute: false)), this.address, (data) => {
+                    await this.send(@js(request()->getBaseUrl().route('kiosk.patient.create', absolute: false)), this.address, (data) => {
                         this.rm = data.rm;
                         this.step = 2;
                     });
                     if (this.rm) await this.loadSelection();
                 },
                 register() {
-                    return this.send(@js(route('kiosk.register', absolute: false)), this.choice, (data) => {
+                    return this.send(@js(request()->getBaseUrl().route('kiosk.register', absolute: false)), this.choice, (data) => {
                         this.receipt = data;
                         this.participant = null;
                         this.rm = null;
@@ -355,10 +355,18 @@
                             headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content },
                             body: JSON.stringify(payload),
                         });
-                        const data = await response.json();
+                        const data = await response.json().catch(() => null);
                         if (!response.ok) {
-                            const message = Object.values(data.errors ?? {}).flat()[0] ?? data.message;
-                            this.error = response.status === 429 ? 'Terlalu banyak percobaan. Coba lagi sebentar.' : (message ?? 'Permintaan belum berhasil.');
+                            const message = Object.values(data?.errors ?? {}).flat()[0] ?? data?.message;
+                            this.error = {
+                                404: 'Endpoint Anjungan tidak ditemukan (HTTP 404). Periksa alamat aplikasi atau konfigurasi Apache.',
+                                419: 'Sesi Anjungan sudah berakhir. Muat ulang halaman.',
+                                429: 'Terlalu banyak percobaan. Coba lagi sebentar.',
+                            }[response.status] ?? message ?? `Permintaan belum berhasil (HTTP ${response.status}).`;
+                            return;
+                        }
+                        if (data === null) {
+                            this.error = 'Server Anjungan mengembalikan respons yang tidak dapat dibaca.';
                             return;
                         }
                         completed(data);

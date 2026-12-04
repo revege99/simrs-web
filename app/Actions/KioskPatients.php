@@ -59,15 +59,7 @@ class KioskPatients
                 return $existing->no_rkm_medis;
             }
 
-            $settings = $this->format->settings();
-            $number = $this->format->number($rm);
-            if ($this->format->format($number, $settings) !== $rm) {
-                $this->fail('Format nomor rekam medis tidak sesuai. Gunakan nomor usulan terbaru.');
-            }
-            [$query, $numeric] = $this->numericPatients($db);
-            if ($query->whereRaw("$numeric = ?", [$number])->lockForUpdate()->first(['no_rkm_medis']) !== null) {
-                $this->fail('Nomor rekam medis sudah dipakai. Minta nomor usulan terbaru.');
-            }
+            [$number, $settings] = $this->availableNumber($db, $rm);
             $today = now('Asia/Jakarta');
             $birth = CarbonImmutable::parse($participant['tanggal_lahir'], 'Asia/Jakarta');
             $age = $birth->diff($today);
@@ -88,13 +80,69 @@ class KioskPatients
                 'kabupatenpj' => $address['regency_name'], 'propinsipj' => $address['province_name'],
                 'perusahaan_pasien' => '-', 'suku_bangsa' => 1, 'bahasa_pasien' => 1, 'cacat_fisik' => 1, 'email' => '-', 'nip' => '-',
             ]);
-            if ($number === $this->format->number($counter) + 1) {
-                $db->table('set_no_rkm_medis')->where('no_rkm_medis', $counter)
-                    ->update(['no_rkm_medis' => str_pad((string) $number, $settings['rm_digits'], '0', STR_PAD_LEFT)]);
-            }
+            $this->advanceCounter($db, $counter, $number, $settings);
 
             return $rm;
         }, attempts: 3);
+    }
+
+    public function writeManual(string $rm, ?string $editing, array $values, array $regions): string
+    {
+        $db = DB::connection('khanza');
+
+        return $db->transaction(function () use ($db, $rm, $editing, $values, $regions): string {
+            $counter = $this->counter($db, lock: true);
+            $patients = $db->table('pasien');
+            if ($editing !== null && (clone $patients)->where('no_rkm_medis', $editing)->lockForUpdate()->first() === null) {
+                $this->fail('Pasien tidak ditemukan.');
+            }
+            foreach (['no_ktp' => 'NIK', 'no_peserta' => 'Nomor kartu'] as $field => $label) {
+                if (! in_array($values[$field], [null, '', '-', '0'], true) && (clone $patients)->where($field, $values[$field])
+                    ->when($editing !== null, fn ($query) => $query->where('no_rkm_medis', '<>', $editing))->exists()) {
+                    $this->fail($label.' sudah dipakai pasien lain.');
+                }
+            }
+            $values += [
+                'kd_prop' => $this->region($db, 'propinsi', 'kd_prop', 'nm_prop', $regions['province']),
+                'kd_kab' => $this->region($db, 'kabupaten', 'kd_kab', 'nm_kab', $regions['regency']),
+                'kd_kec' => $this->region($db, 'kecamatan', 'kd_kec', 'nm_kec', $regions['district']),
+                'kd_kel' => $this->region($db, 'kelurahan', 'kd_kel', 'nm_kel', $regions['village']),
+            ];
+            if ($editing !== null) {
+                $patients->where('no_rkm_medis', $editing)->update($values);
+
+                return $editing;
+            }
+
+            [$number, $settings] = $this->availableNumber($db, $rm);
+            $patients->insert(['no_rkm_medis' => $rm, 'tgl_daftar' => now('Asia/Jakarta')->toDateString()] + $values);
+            $this->advanceCounter($db, $counter, $number, $settings);
+
+            return $rm;
+        }, attempts: 3);
+    }
+
+    private function availableNumber(Connection $db, string $rm): array
+    {
+        $settings = $this->format->settings();
+        $number = $this->format->number($rm);
+        if ($this->format->format($number, $settings) !== $rm) {
+            $this->fail('Format nomor rekam medis tidak sesuai. Gunakan nomor usulan terbaru.');
+        }
+        [$query, $numeric] = $this->numericPatients($db);
+        if ($query->whereRaw("$numeric = ?", [$number])->lockForUpdate()->first(['no_rkm_medis']) !== null) {
+            $this->fail('Nomor rekam medis sudah dipakai. Minta nomor usulan terbaru.');
+        }
+
+        return [$number, $settings];
+    }
+
+    private function advanceCounter(Connection $db, string $counter, int $number, array $settings): void
+    {
+        if ($number === $this->format->number($counter) + 1) {
+            $db->table('set_no_rkm_medis')->where('no_rkm_medis', $counter)
+                ->update(['no_rkm_medis' => str_pad((string) $number, $settings['rm_digits'], '0', STR_PAD_LEFT)]);
+        }
     }
 
     private function counter(Connection $db, bool $lock = false): string

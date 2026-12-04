@@ -9,6 +9,7 @@
     @php($entries = $this->entries)
     <ul class="divide-y divide-workspace-line text-xs dark:divide-zinc-700">
         @forelse ($entries as $entry)
+            @php($loggedAt = \Carbon\CarbonImmutable::parse($entry->created_at, 'UTC')->setTimezone('Asia/Jakarta'))
             <li wire:key="bridging-log-{{ $entry->id }}">
                 <details wire:ignore.self
                     x-data="{
@@ -50,7 +51,7 @@
                     <summary class="cursor-pointer px-4 py-3 hover:bg-teal-50 dark:hover:bg-teal-950">
                         <span class="font-semibold">{{ $entry->service }} · {{ $entry->operation }}</span>
                         <span class="ms-2">{{ $entry->http_status ?? '—' }} · {{ $entry->outcome }} · {{ $entry->duration_ms }} ms</span>
-                        <span class="ms-2 text-workspace-secondary dark:text-zinc-300">{{ $entry->created_at }}</span>
+                        <time datetime="{{ $loggedAt->toIso8601String() }}" class="ms-2 text-workspace-secondary dark:text-zinc-300">{{ $loggedAt->format('Y-m-d H:i:s') }} WIB</time>
                     </summary>
                     <dl class="space-y-2 px-4 pb-3">
                         <div><dt class="font-semibold">Referensi</dt><dd class="break-all">{{ $entry->reference }}</dd></div>

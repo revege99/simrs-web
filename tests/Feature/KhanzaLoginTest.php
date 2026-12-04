@@ -44,6 +44,19 @@ afterEach(function () {
     DB::purge('khanza');
 });
 
+test('the login page uses the facility name in Khanza and the supplied FKTP branding', function () {
+    Schema::connection('khanza')->create('setting', function (Blueprint $table): void {
+        $table->string('nama_instansi');
+    });
+    DB::connection('khanza')->table('setting')->insert(['nama_instansi' => 'Klinik Uji']);
+
+    $this->get(route('login'))->assertOk()
+        ->assertSee('Masuk ke SIMRS - Klinik Uji')
+        ->assertSee('Sistem Informasi Manajemen FKTP Klinik Uji')
+        ->assertSee('logosimrs-web.png')
+        ->assertDontSee('RSU Sint Lucia');
+});
+
 test('Fortify signs in a Khanza doctor and creates one local session identity', function () {
     $connection = DB::connection('khanza');
     $connection->table('user')->insert([

@@ -50,6 +50,12 @@ new class extends Component
     public bool $bridgingFormOpen = false;
 
     #[Locked]
+    public ?array $editingBridgingVisit = null;
+
+    #[Locked]
+    public ?array $pendingBridgingEdit = null;
+
+    #[Locked]
     public ?array $bridgingParticipant = null;
 
     #[Locked]
@@ -395,6 +401,7 @@ new class extends Component
     public function openBridgingForm(PcareClient $pcare): void
     {
         abort_unless($this->section === 'bridging', 404);
+        $this->closeBridgingForm();
         $number = trim((string) $this->visit->no_peserta);
         $this->reset(['bridgingParticipant', 'bridgingParticipantNotice']);
         if (! preg_match('/^[0-9]{13}$/D', $number)) {
@@ -414,15 +421,79 @@ new class extends Component
         $this->modal('cppt-bridging-data')->show();
     }
 
+    public function openBridgingEdit(string $type, string $visitNumber): void
+    {
+        abort_unless($this->canSavePcareBridging, 403);
+        $this->selectBridgingRecord($type, $visitNumber);
+        $record = $this->editableBridgingRecord($type, $visitNumber);
+        if ($record === null || ! PcareClient::validBridgingIdentifier('noKunjungan', (string) $record->noKunjungan)
+            || ! preg_match('/^[0-9]{13}$/D', (string) ($record->noKartu ?? ''))) {
+            $this->toastBridgingFailure('Riwayat ini tidak memiliki data kunjungan dan kartu PCare yang valid.');
+
+            return;
+        }
+
+        $this->closeBridgingForm();
+        $referral = match ($type) {
+            'khusus' => isset(self::BLOOD_DISORDER_CODES[$record->kdKhusus ?? '']) ? 'thalassemia-hemofilia' : 'khusus',
+            'subspesialis' => 'subspesialis',
+            default => null,
+        };
+        $this->editingBridgingVisit = [
+            'type' => $type, 'visit' => $visitNumber, 'number' => $record->noKunjungan, 'referral' => $referral,
+        ];
+        $this->bridgingParticipant = ['card' => (string) $record->noKartu];
+        $this->referralDate = (string) ($record->tglEstRujuk ?? '');
+        if ($referral === 'subspesialis') {
+            $this->referralSubspecialist = ['code' => (string) $record->kdSubSpesialis, 'name' => (string) $record->nmSubSpesialis];
+            $this->referralFacility = filled($record->kdSarana ?? null)
+                ? ['code' => (string) $record->kdSarana, 'name' => (string) $record->nmSarana] : null;
+            $this->referralProvider = [
+                'code' => (string) $record->kdPPK, 'name' => (string) $record->nmPPK, 'schedule' => (string) ($record->jadwalFaskes ?? ''),
+            ];
+        } elseif ($referral !== null) {
+            $provider = ['code' => (string) $record->kdPPK, 'name' => (string) $record->NmPPKRujukanKhusus];
+            if ($referral === 'thalassemia-hemofilia') {
+                $this->bloodDisorderCode = (string) $record->kdKhusus;
+                $this->bloodDisorderSubspecialist = (string) $record->kdSubSpesialis;
+                $this->bloodDisorderProvider = $provider;
+            } else {
+                $this->specialReferralCode = (string) $record->kdKhusus;
+                $this->specialReferralProvider = $provider;
+            }
+        }
+        $this->bridgingFormOpen = true;
+        unset($this->bridgingPrefill);
+        $this->modal('cppt-bridging-data')->show();
+    }
+
+    private function editableBridgingRecord(string $type, string $visitNumber): ?object
+    {
+        $doctor = auth()->user()->khanza_doctor_code;
+        try {
+            return DB::connection('khanza')->table(self::PCARE_HISTORY[$type][0].' as history')
+                ->join('reg_periksa as registered', 'registered.no_rawat', '=', 'history.no_rawat')
+                ->where('history.no_rawat', $visitNumber)->where('history.no_rkm_medis', $this->visit->no_rkm_medis)
+                ->whereColumn('registered.no_rkm_medis', 'history.no_rkm_medis')
+                ->where('registered.status_lanjut', 'Ralan')->where('registered.stts', '<>', 'Batal')
+                ->when($doctor !== null, fn (Builder $query) => $query->where('registered.kd_dokter', $doctor))
+                ->first(['history.*']);
+        } catch (QueryException) {
+            return null;
+        }
+    }
+
     public function closeBridgingForm(): void
     {
+        $this->cancelPcareBridgingEdit();
         $this->bridgingFormOpen = false;
-        $this->reset(['bridgingParticipant', 'bridgingParticipantNotice', 'referralSpecialists',
+        $this->reset(['editingBridgingVisit', 'bridgingParticipant', 'bridgingParticipantNotice', 'referralSpecialists',
             'referralSpecialist', 'referralSubspecialists', 'referralSubspecialist',
             'referralFacilities', 'referralFacility', 'referralProvider', 'referralProviders', 'referralDate',
             'specialReferralCode', 'specialReferralProviders', 'specialReferralProvider',
             'bloodDisorderCode', 'bloodDisorderSubspecialist', 'bloodDisorderProviders', 'bloodDisorderProvider']);
         $this->resetValidation(['referralReference', 'referralFacility', 'referralProvider', 'referralDate', 'specialReferralProvider', 'bloodDisorderProvider']);
+        unset($this->bridgingPrefill);
     }
 
     #[Computed]
@@ -433,21 +504,66 @@ new class extends Component
 
     public function savePcareBridging(array $input, bool $withVisit, ?string $referral, string $tacc, string $reason, SavePcareBridging $writer): void
     {
+        abort_if($this->editingBridgingVisit !== null, 409);
+        $this->persistPcareBridging($input, $withVisit, $referral, $tacc, $reason, $writer);
+    }
+
+    public function preparePcareBridgingEdit(array $input, string $tacc, string $reason): void
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen && $this->editingBridgingVisit !== null, 404);
+        abort_unless($this->canSavePcareBridging, 403);
+
+        $this->pendingBridgingEdit = ['input' => $input, 'tacc' => $tacc, 'reason' => $reason];
+        $this->modal('cppt-bridging-edit-confirmation')->show();
+    }
+
+    public function cancelPcareBridgingEdit(): void
+    {
+        if ($this->pendingBridgingEdit !== null) {
+            $this->pendingBridgingEdit = null;
+            $this->modal('cppt-bridging-edit-confirmation')->close();
+        }
+    }
+
+    public function confirmPcareBridgingEdit(SavePcareBridging $writer): void
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen && $this->editingBridgingVisit !== null
+            && $this->pendingBridgingEdit !== null, 404);
+        abort_unless($this->canSavePcareBridging, 403);
+
+        ['input' => $input, 'tacc' => $tacc, 'reason' => $reason] = $this->pendingBridgingEdit;
+        $this->cancelPcareBridgingEdit();
+        $this->persistPcareBridging($input, true, $this->editingBridgingVisit['referral'], $tacc, $reason, $writer);
+    }
+
+    private function persistPcareBridging(array $input, bool $withVisit, ?string $referral, string $tacc, string $reason, SavePcareBridging $writer): void
+    {
         abort_unless($this->section === 'bridging' && $this->bridgingFormOpen, 404);
         abort_unless($this->canSavePcareBridging, 403);
         $visit = $this->visit;
-        if ($visit->stts === 'Batal') {
+        $edit = $this->editingBridgingVisit;
+        if ($edit === null && $visit->stts === 'Batal') {
             $this->toastBridgingFailure('Registrasi yang dibatalkan tidak dapat dikirim ke PCare.');
 
             return;
         }
         $card = (string) ($this->bridgingParticipant['card'] ?? '');
-        if ($card === '' || $card !== trim((string) $visit->no_peserta)) {
+        if ($card === '' || ($edit === null && $card !== trim((string) $visit->no_peserta))) {
             $this->toastBridgingFailure('Nomor kartu belum terverifikasi atau sudah berubah. Buka ulang Data Bridging.');
 
             return;
         }
-        if ($withVisit && ! in_array($tacc, ['', '-1', '1', '2', '3', '4'], true)) {
+        $record = null;
+        if ($edit !== null) {
+            $record = $this->editableBridgingRecord($edit['type'], $edit['visit']);
+            if ($record === null || $record->noKunjungan !== $edit['number'] || (string) $record->noKartu !== $card
+                || ! $withVisit || $referral !== $edit['referral']) {
+                $this->toastBridgingFailure('Data riwayat atau jenis rujukan berubah. Buka ulang modal edit.');
+
+                return;
+            }
+        }
+        if ($withVisit && ! in_array($tacc, ['', '-1', '1', '2', '3', '4'], true) && ! ($edit !== null && $tacc === '0')) {
             $this->toastBridgingFailure('Pilihan TACC tidak valid.');
 
             return;
@@ -465,7 +581,7 @@ new class extends Component
         }
         try {
             $result = $writer->submit($input, [
-            'identity' => ['no_rawat' => $this->visitNumber, 'no_rkm_medis' => $visit->no_rkm_medis, 'nm_pasien' => $visit->nm_pasien],
+            'identity' => ['no_rawat' => $edit['visit'] ?? $this->visitNumber, 'no_rkm_medis' => $visit->no_rkm_medis, 'nm_pasien' => $visit->nm_pasien],
             'card' => $card,
             'provider' => (string) ($this->bridgingParticipant['provider'] ?? ''),
             'poliCode' => $prefill['poli']->kd_poli_pcare ?? '',
@@ -479,13 +595,16 @@ new class extends Component
                 'subspesialis' => $this->referralProvider, 'khusus' => $this->specialReferralProvider,
                 'thalassemia-hemofilia' => $this->bloodDisorderProvider, default => null,
             },
-            ], $withVisit, $referral, $tacc === '' ? -1 : (int) $tacc, $reason);
+            ], $withVisit, $referral, $tacc === '' ? -1 : (int) $tacc, $reason, $record === null ? null : [
+                'table' => self::PCARE_HISTORY[$edit['type']][0], 'number' => $edit['number'], 'date' => $record->tglDaftar,
+                'statusCode' => $record->kdStatusPulang ?? null, 'statusName' => $record->nmStatusPulang ?? null,
+            ]);
         } catch (ValidationException $failure) {
             $this->toastBridgingFailure($failure->validator->errors()->first());
 
             return;
         }
-        unset($this->bridgingHistory, $this->bridgingOverview);
+        unset($this->bridgingHistory, $this->bridgingOverview, $this->bridgingProgress);
         $this->resetPage('bridgingPage');
         $this->modal('cppt-bridging-data')->close();
         $this->closeBridgingForm();
@@ -679,6 +798,11 @@ new class extends Component
     public function bridgingPrefill(): array
     {
         abort_unless($this->section === 'bridging' && $this->bridgingFormOpen, 404);
+        if ($this->editingBridgingVisit !== null) {
+            return $this->historicalBridgingPrefill($this->editableBridgingRecord(
+                $this->editingBridgingVisit['type'], $this->editingBridgingVisit['visit'],
+            ));
+        }
         $db = DB::connection('khanza');
         $poli = $db->table('maping_poliklinik_pcare')->where('kd_poli_rs', $this->visit->kd_poli)
             ->first(['kd_poli_pcare', 'nm_poli_pcare']);
@@ -724,6 +848,44 @@ new class extends Component
         ];
     }
 
+    private function historicalBridgingPrefill(?object $record): array
+    {
+        $complaint = (string) ($record->keluhan ?? '');
+
+        return [
+            'poli' => (object) ['kd_poli_pcare' => $record->kdPoli ?? '', 'nm_poli_pcare' => $record->nmPoli ?? ''],
+            'complaint' => Str::limit(Str::squish($complaint), 90),
+            'fullComplaint' => $complaint,
+            'anamnesis' => $record->anamnesa ?? '',
+            'registrationDate' => $record->tglDaftar ?? '',
+            'dischargeDate' => $record->tglPulang ?? '',
+            'referral' => $this->editingBridgingVisit['referral'],
+            'taccCode' => (string) ($record->kdTACC ?? '-1'),
+            'taccReason' => (string) ($record->alasanTACC ?? ''),
+            'referralNote' => (string) ($record->catatan ?? ''),
+            'vitals' => [
+                'TB' => $record->tinggiBadan ?? '', 'LP' => $record->lingkarPerut ?? $record->lingkar_perut ?? '',
+                'BB' => $record->beratBadan ?? '', 'Sistole' => $record->sistole ?? '', 'Diastole' => $record->diastole ?? '',
+                'Respiratory Rate' => $record->respRate ?? '', 'Heart Rate' => $record->heartRate ?? '', 'Suhu' => $record->suhu ?? '',
+            ],
+            'visitFields' => [
+                'Kesadaran' => [$record->kdSadar ?? '', $record->nmSadar ?? ''],
+                'Terapi Obat' => [null, $record->terapiObat ?? $record->terapi ?? ''],
+                'Terapi Non Obat' => [null, $record->terapiNonObat ?? $record->terapi_non_obat ?? ''],
+                'BMHP' => [null, $record->bmhp ?? ''],
+                'Alergi Makanan' => [$record->KdAlergiMakanan ?? '', $record->NmAlergiMakanan ?? ''],
+                'Alergi Udara' => [$record->KdAlergiUdara ?? '', $record->NmAlergiUdara ?? ''],
+                'Alergi Obat' => [$record->KdAlergiObat ?? '', $record->NmAlergiObat ?? ''],
+                'Tenaga Medis' => [$record->kdDokter ?? '', $record->nmDokter ?? ''],
+                'Diagnosa 1' => [$record->kdDiag1 ?? '', $record->nmDiag1 ?? ''],
+                'Diagnosa 2' => [$record->kdDiag2 ?? '', $record->nmDiag2 ?? ''],
+                'Diagnosa 3' => [$record->kdDiag3 ?? '', $record->nmDiag3 ?? ''],
+                'Status Pulang' => [$record->kdStatusPulang ?? '', $record->nmStatusPulang ?? ''],
+                'Prognosa' => [$record->KdPrognosa ?? '', $record->NmPrognosa ?? ''],
+            ],
+        ];
+    }
+
     public function filterBridgingHistory(): void
     {
         abort_unless($this->section === 'bridging', 404);
@@ -740,6 +902,40 @@ new class extends Component
         $this->reset('selectedBridgingRecord');
         $this->resetPage('bridgingPage');
         unset($this->bridgingHistory, $this->bridgingOverview);
+    }
+
+    #[Computed]
+    public function bridgingProgress(): array
+    {
+        abort_unless($this->section === 'bridging', 404);
+        $this->visit;
+
+        $stages = [
+            'Ambil antrean' => ['antrean_terkirim_bpjs'],
+            'Panggil' => ['antrean_fktp_attendances'],
+            'Pendaftaran' => ['pcare_pendaftaran'],
+            'Pelayanan' => array_column(self::PCARE_HISTORY, 0),
+        ];
+
+        return array_map(fn (array $tables): ?bool => $this->hasBridgingStage($tables), $stages);
+    }
+
+    /** @param list<string> $tables */
+    private function hasBridgingStage(array $tables): ?bool
+    {
+        $db = DB::connection('khanza');
+        $unavailable = false;
+        foreach ($tables as $table) {
+            try {
+                if ($db->table($table)->where('no_rawat', $this->visitNumber)->exists()) {
+                    return true;
+                }
+            } catch (QueryException) {
+                $unavailable = true;
+            }
+        }
+
+        return $unavailable ? null : false;
     }
 
     #[Computed]

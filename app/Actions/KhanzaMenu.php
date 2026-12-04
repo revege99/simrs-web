@@ -57,6 +57,19 @@ class KhanzaMenu
                 'new_tab' => $module['new_tab'] ?? false,
             ];
         }
+        if ($user->can('view-khanza-cppt')) {
+            $links[] = [
+                'label' => 'Waktu Tunggu PCare',
+                'icon' => 'clock',
+                'url' => route('pcare.waiting-time'),
+            ];
+            $links[] = [
+                'label' => 'Display',
+                'icon' => 'computer-desktop',
+                'url' => route('rawat-jalan.queue-display'),
+                'new_tab' => true,
+            ];
+        }
 
         return $links;
     }

@@ -107,22 +107,111 @@ test('outpatient search is live while the date, doctor and clinic filters wait f
     addOutpatientVisit('000001', 'Pasien Hari Ini', 'D01');
     addOutpatientVisit('000002', 'Pasien Lama', 'D02', 'U02', '2026-11-25');
     addOutpatientVisit('000003', 'Pasien Poli Lain', 'D02', 'U01', '2026-11-25');
+    addOutpatientVisit('000004', 'Pasien di Tanggal Lain', 'D02', 'U02');
 
     Livewire::test('rawat-jalan.queue')
         ->assertSet('filterStartDate', '2026-11-26')
+        ->assertSee('wire:model="filterEndDate"', escape: false)
         ->assertSee('Pasien Hari Ini')
         ->assertDontSee('Pasien Lama')
         ->set('filterStartDate', '2026-11-25')
+        ->set('filterEndDate', '2026-11-25')
         ->set('filterDoctorCode', 'D02')
         ->set('filterClinicCode', 'U02')
         ->set('filterSearch', 'pasien lama')
         ->assertDontSee('Pasien Lama')
         ->call('applyVisitFilters')
+        ->assertSet('filterEndDate', '2026-11-25')
         ->assertSee('Pasien Lama')
         ->set('filterSearch', '')
         ->assertSee('Pasien Lama')
         ->assertDontSee('Pasien Hari Ini')
-        ->assertDontSee('Pasien Poli Lain');
+        ->assertDontSee('Pasien Poli Lain')
+        ->assertDontSee('Pasien di Tanggal Lain');
+});
+
+test('the outpatient date range survives reopening and resets after logout', function () {
+    $user = User::factory()->create();
+    $this->actingAs($user);
+    addOutpatientVisit('000001', 'Pasien Akhir Periode', 'D01');
+    addOutpatientVisit('000002', 'Pasien Awal Periode', 'D01', date: '2026-11-25');
+    addOutpatientVisit('000003', 'Pasien Sebelum Periode', 'D01', date: '2026-11-24');
+
+    Livewire::test('rawat-jalan.queue')
+        ->set('filterStartDate', '2026-11-25')
+        ->set('filterEndDate', '2026-11-26')
+        ->call('applyVisitFilters')
+        ->assertSee('Pasien Awal Periode')
+        ->assertSee('Pasien Akhir Periode')
+        ->assertDontSee('Pasien Sebelum Periode')
+        ->set('filterEndDate', '2026-11-24')
+        ->call('applyVisitFilters')
+        ->assertDispatched('toast-show', dataset: ['variant' => 'danger']);
+
+    Livewire::test('rawat-jalan.queue')
+        ->assertSet('filterStartDate', '2026-11-25')
+        ->assertSet('filterEndDate', '2026-11-26');
+
+    $this->post(route('logout'))->assertSessionMissing('visit_filters');
+    $this->actingAs($user);
+    Livewire::test('rawat-jalan.queue')
+        ->assertSet('filterStartDate', '2026-11-26')
+        ->assertSet('filterEndDate', '2026-11-26');
+});
+
+test('the display menu opens the queue display in a new tab for authorized users', function () {
+    $displayLink = 'href="'.route('rawat-jalan.queue-display').'"';
+    $this->actingAs(User::factory()->create())
+        ->get(route('dashboard'))->assertOk()->assertDontSee($displayLink, escape: false);
+
+    $this->actingAs(User::factory()->create(['khanza_admin' => true]))
+        ->get(route('dashboard'))->assertOk()
+        ->assertSee($displayLink.' x-show=', escape: false)
+        ->assertSee('target="_blank" rel="noopener noreferrer"', escape: false);
+});
+
+test('PCare waiting time uses the first successful send and limits doctors to their own visits', function () {
+    $schema = Schema::connection('khanza');
+    $schema->create('antrean_terkirim_bpjs', function (Blueprint $table): void {
+        $table->id();
+        $table->string('no_rawat');
+        $table->dateTime('tgl_kirim');
+        $table->unsignedInteger('status_code');
+    });
+    $schema->create('antrean_fktp_attendances', function (Blueprint $table): void {
+        $table->string('no_rawat')->primary();
+        $table->dateTime('waktu_hadir')->nullable();
+        $table->dateTime('waktu_tidak_hadir')->nullable();
+        $table->unsignedBigInteger('waktu_payload')->nullable();
+    });
+    addOutpatientVisit('000001', 'Pasien Dipanggil', 'D01');
+    addOutpatientVisit('000002', 'Pasien Tanpa Log', 'D01');
+    addOutpatientVisit('000003', 'Pasien Dokter Lain', 'D02');
+    $db = DB::connection('khanza');
+    $visit = '2026/11/26/000001';
+    $db->table('antrean_terkirim_bpjs')->insert([
+        ['no_rawat' => $visit, 'tgl_kirim' => '2026-11-26 07:15:02', 'status_code' => 201],
+        ['no_rawat' => $visit, 'tgl_kirim' => '2026-11-26 07:18:04', 'status_code' => 200],
+        ['no_rawat' => $visit, 'tgl_kirim' => '2026-11-26 07:28:07', 'status_code' => 200],
+    ]);
+    $db->table('antrean_fktp_attendances')->insert([
+        'no_rawat' => $visit, 'waktu_tidak_hadir' => '2026-11-26 07:43:22', 'waktu_payload' => 1795653802000,
+    ]);
+
+    $this->actingAs(User::factory()->create())->get(route('pcare.waiting-time'))->assertForbidden();
+    config(['simrs.khanza_auth.enabled' => true]);
+    $doctor = User::factory()->create([
+        'khanza_identity' => hash('sha256', 'fixture-waiting-time-doctor'), 'khanza_doctor_code' => 'D01',
+    ]);
+    $this->actingAs($doctor)->get(route('dashboard'))->assertOk()->assertSee('Waktu Tunggu PCare');
+    $this->get(route('pcare.waiting-time'))->assertOk();
+
+    Livewire::test('menu.waktu-tunggu-pcare')
+        ->assertSee('Pasien Dipanggil')->assertSee('Pasien Tanpa Log')->assertDontSee('Pasien Dokter Lain')
+        ->assertSeeInOrder(['07:18:04', '07:43:22', 'Tidak Hadir', '1795653802000'])
+        ->assertDontSee('07:15:02')->assertDontSee('07:28:07')
+        ->set('filterDoctorCode', 'D02')->call('applyVisitFilters')
+        ->assertSet('filterDoctorCode', 'D01')->assertDontSee('Pasien Dokter Lain');
 });
 
 test('a Khanza doctor cannot switch the outpatient list to another doctor', function () {

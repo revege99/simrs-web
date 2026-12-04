@@ -25,8 +25,24 @@ trait FiltersKhanzaVisits
 
     protected function initializeVisitFilters(string $date): void
     {
-        $this->filterStartDate = $this->filterEndDate = $date;
+        $stored = session()->get($this->visitFilterSessionKey(), []);
+        $applied = $stored['applied'] ?? [];
+        $this->filterStartDate = $applied['filterStartDate'] ?? $date;
+        $this->filterEndDate = $applied['filterEndDate'] ?? $date;
+        $this->filterDoctorCode = $applied['filterDoctorCode'] ?? '';
+        $this->filterClinicCode = $applied['filterClinicCode'] ?? '';
+        $this->filterSearch = $stored['search'] ?? '';
         $this->applyVisitFilters();
+    }
+
+    public function updatedFilterSearch(): void
+    {
+        session()->put($this->visitFilterSessionKey().'.search', mb_substr($this->filterSearch, 0, 75));
+    }
+
+    private function visitFilterSessionKey(): string
+    {
+        return 'visit_filters.'.auth()->id().'.'.$this->getName();
     }
 
     protected function filteredVisitQuery(): Builder
@@ -71,6 +87,7 @@ trait FiltersKhanzaVisits
             'filterEndDate.after_or_equal' => 'Tanggal akhir harus sama dengan atau setelah tanggal awal.',
         ]);
 
+        session()->put($this->visitFilterSessionKey().'.applied', $this->appliedVisitFilters);
         unset($this->visits);
     }
 

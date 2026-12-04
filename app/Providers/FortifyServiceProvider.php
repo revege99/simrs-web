@@ -9,8 +9,11 @@ use App\Http\Middleware\EnsureKhanzaIdentity;
 use App\Models\User;
 use Illuminate\Auth\Middleware\RequirePassword;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Contracts\View\View;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -79,7 +82,15 @@ class FortifyServiceProvider extends ServiceProvider
      */
     private function configureViews(): void
     {
-        Fortify::loginView(fn () => view('livewire.auth.login'));
+        Fortify::loginView(function (): View {
+            try {
+                $facilityName = trim((string) DB::connection('khanza')->table('setting')->value('nama_instansi'));
+            } catch (QueryException) {
+                $facilityName = '';
+            }
+
+            return view('livewire.auth.login', ['facilityName' => $facilityName !== '' ? $facilityName : 'SIMRS Web']);
+        });
         Fortify::verifyEmailView(fn () => view('livewire.auth.verify-email'));
         Fortify::twoFactorChallengeView(fn () => view('livewire.auth.two-factor-challenge'));
         Fortify::confirmPasswordView(fn () => view('livewire.auth.confirm-password'));

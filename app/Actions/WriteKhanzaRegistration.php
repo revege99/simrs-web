@@ -34,7 +34,7 @@ class WriteKhanzaRegistration
                 ->lockForUpdate()->first(['nm_pasien', 'alamat', 'kd_kel', 'kd_kec', 'kd_kab', 'keluarga', 'tgl_daftar', 'tgl_lahir']);
             $clinic = $khanza->table('poliklinik')->where('kd_poli', $data['clinicCode'])
                 ->where('status', '1')->first(['registrasi', 'registrasilama']);
-            $payer = $khanza->table('penjab')->where('kd_pj', $data['payerCode'])->first(['png_jawab']);
+            $payerExists = $khanza->table('penjab')->where('kd_pj', $data['payerCode'])->exists();
 
             $errors = [];
             if ($doctor === null) {
@@ -46,7 +46,7 @@ class WriteKhanzaRegistration
             if ($clinic === null) {
                 $errors['clinicCode'] = 'Pilih unit atau poli yang masih aktif.';
             }
-            if ($payer === null || trim($payer->png_jawab) === '' || trim($payer->png_jawab) === '-') {
+            if (! $payerExists) {
                 $errors['payerCode'] = 'Pilih jenis bayar yang tercatat di Khanza.';
             }
             if ($errors !== []) {
@@ -125,11 +125,20 @@ class WriteKhanzaRegistration
 
     public function delete(string $visitNumber): void
     {
-        $khanza = DB::connection('khanza');
+        $this->deleteMany([$visitNumber]);
+    }
 
-        $khanza->transaction(function () use ($khanza, $visitNumber): void {
-            $this->lockMutableVisit($khanza, $visitNumber);
-            $khanza->table('reg_periksa')->where('no_rawat', $visitNumber)->delete();
+    /** @param list<string> $visitNumbers */
+    public function deleteMany(array $visitNumbers): void
+    {
+        $khanza = DB::connection('khanza');
+        sort($visitNumbers, SORT_STRING);
+
+        $khanza->transaction(function () use ($khanza, $visitNumbers): void {
+            foreach ($visitNumbers as $visitNumber) {
+                $this->lockMutableVisit($khanza, $visitNumber);
+            }
+            $khanza->table('reg_periksa')->whereIn('no_rawat', $visitNumbers)->delete();
         }, attempts: 3);
     }
 

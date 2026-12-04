@@ -4,11 +4,15 @@
     'label' => __('Sign in with a passkey'),
     'loadingLabel' => __('Authenticating...'),
     'separator' => __('Or continue with email'),
+    'separatorFirst' => false,
+    'loadAssets' => true,
 ])
 
-@assets
-@vite('resources/js/passkeys.js')
-@endassets
+@if ($loadAssets)
+    @assets
+    @vite('resources/js/passkeys.js')
+    @endassets
+@endif
 
 <div
     x-data="{
@@ -45,12 +49,12 @@
     }"
 >
     <template x-if="supported">
-        <div>
+        <div @class(['flex flex-col-reverse gap-3' => $separatorFirst])>
             <div class="grid gap-2">
                 <flux:button
                     variant="outline"
                     icon="finger-print"
-                    class="w-full"
+                    :class="$separatorFirst ? 'w-full rounded-xl! border-teal-600! text-teal-800! hover:bg-teal-50!' : 'w-full'"
                     x-on:click="verify()"
                     x-bind:disabled="loading"
                 >
@@ -61,7 +65,7 @@
                    class="text-sm text-center text-red-600 dark:text-red-400"></p>
             </div>
 
-            <div class="relative my-6">
+            <div @class(['relative', 'my-6' => ! $separatorFirst])>
                 <div class="absolute inset-0 flex items-center">
                     <div class="w-full border-t border-zinc-200 dark:border-zinc-700"></div>
                 </div>

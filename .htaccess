@@ -1,0 +1,6 @@
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Laragon's shared document root is one directory above this project.
+    RewriteRule ^(?!public(?:/|$)) - [NC,F,L]
+</IfModule>

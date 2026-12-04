@@ -4,6 +4,18 @@
     </IfModule>
 
     RewriteEngine On
+    RewriteOptions AllowNoSlash
+    # Let the front controller redirect the bare mount without using Apache's HTTP scheme.
+    <IfModule mod_dir.c>
+        <If "%{REQUEST_URI} =~ m#(?:^|/)public$#">
+            DirectorySlash Off
+        </If>
+    </IfModule>
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteCond %{REQUEST_URI} /public$
+    RewriteRule ^ - [E=SIMRS_BARE_PUBLIC:1]
+    RewriteCond %{ENV:SIMRS_BARE_PUBLIC} =1
+    RewriteRule ^ %{REQUEST_URI}/index.php [L]
 
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .
@@ -12,11 +24,6 @@
     # Handle X-XSRF-Token Header
     RewriteCond %{HTTP:x-xsrf-token} .
     RewriteRule .* - [E=HTTP_X_XSRF_TOKEN:%{HTTP:X-XSRF-Token}]
-
-    # Redirect Trailing Slashes If Not A Folder...
-    RewriteCond %{REQUEST_FILENAME} !-d
-    RewriteCond %{REQUEST_URI} (.+)/$
-    RewriteRule ^ %1 [L,R=308]
 
     # Send Requests To Front Controller...
     RewriteCond %{REQUEST_FILENAME} !-d

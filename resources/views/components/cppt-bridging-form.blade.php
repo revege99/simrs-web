@@ -1,13 +1,14 @@
-@props(['visit', 'visitNumber', 'examDate', 'prefill', 'participant', 'subspecialist', 'provider', 'specialReferralOptions', 'bloodDisorderOptions'])
+@props(['visit', 'visitNumber', 'examDate', 'prefill', 'participant', 'subspecialist', 'provider', 'specialReferralOptions', 'bloodDisorderOptions', 'edit' => null])
 
 <form id="cppt-bridging-save" aria-labelledby="cppt-bridging-modal-heading" class="compact-form cppt-bridging-form space-y-4"
     x-data="{
+        editing: @js($edit !== null),
         visitEnabled: true,
-        referralEnabled: false,
-        referralType: '',
-        taccCode: '',
-        taccReason: '',
-        registrationDate: @js($visit->tgl_registrasi ?? ''),
+        referralEnabled: @js(filled($prefill['referral'] ?? null)),
+        referralType: @js($prefill['referral'] ?? ''),
+        taccCode: @js($prefill['taccCode'] ?? ''),
+        taccReason: @js($prefill['taccReason'] ?? ''),
+        registrationDate: @js($prefill['registrationDate'] ?? $visit->tgl_registrasi ?? ''),
         diagnosisCode: @js($prefill['visitFields']['Diagnosa 1'][0] ?? ''),
         diagnosisName: @js($prefill['visitFields']['Diagnosa 1'][1] ?? ''),
         get complicationReason() {
@@ -15,7 +16,14 @@
         },
     }"
     x-effect="if (!visitEnabled) referralEnabled = false; if (!referralEnabled) referralType = ''"
-    x-on:submit.prevent="$wire.savePcareBridging(Object.fromEntries(new FormData($el)), visitEnabled, referralEnabled ? referralType : null, taccCode, taccReason)">
+    x-on:submit.prevent="
+        const input = Object.fromEntries(new FormData($el));
+        if (editing) {
+            $wire.preparePcareBridgingEdit(input, taccCode, taccReason);
+        } else {
+            $wire.savePcareBridging(input, visitEnabled, referralEnabled ? referralType : null, taccCode, taccReason);
+        }
+    ">
     <fieldset aria-label="Pendaftaran" class="min-w-0 space-y-2">
         <div class="grid grid-cols-[minmax(0,1fr)_7rem] items-center gap-2 sm:grid-cols-[16rem_7rem_minmax(0,18rem)_7rem]">
             <x-cppt-bridging-field label="No. Rawat" class="[&>label]:w-24">
@@ -35,16 +43,16 @@
             </x-cppt-bridging-field>
             <x-cppt-bridging-field label="No. Kartu"><flux:input id="pcare-no-kartu" :value="$participant['card'] ?? ''" readonly /></x-cppt-bridging-field>
             <x-cppt-bridging-field label="Status"><flux:input id="pcare-status" :value="$participant['status'] ?? ''" readonly /></x-cppt-bridging-field>
-            <x-cppt-bridging-field label="No. Kunj."><flux:input id="pcare-no-kunj" readonly /></x-cppt-bridging-field>
-            <x-cppt-bridging-field label="Tgl. Daftar"><flux:input id="pcare-tgl-daftar" name="tglDaftar" type="date" x-model="registrationDate" :value="$visit->tgl_registrasi ?? ''" /></x-cppt-bridging-field>
+            <x-cppt-bridging-field label="No. Kunj."><flux:input id="pcare-no-kunj" :value="$edit['number'] ?? ''" readonly /></x-cppt-bridging-field>
+            <x-cppt-bridging-field label="Tgl. Daftar"><flux:input id="pcare-tgl-daftar" name="tglDaftar" type="date" x-model="registrationDate" :value="$prefill['registrationDate'] ?? $visit->tgl_registrasi ?? ''" :readonly="$edit !== null" /></x-cppt-bridging-field>
             <x-cppt-bridging-field label="Jenis Kunjungan">
-                <flux:select id="pcare-jenis-kunjungan" name="kunjSakit">
+                <flux:select id="pcare-jenis-kunjungan" name="kunjSakit" :disabled="$edit !== null">
                     <option value="true">Kunjungan Sakit</option>
                     <option value="false">Kunjungan Sehat</option>
                 </flux:select>
             </x-cppt-bridging-field>
             <x-cppt-bridging-field label="Perawatan">
-                <flux:select id="pcare-perawatan" name="kdTkp">
+                <flux:select id="pcare-perawatan" name="kdTkp" :disabled="$edit !== null">
                     <option value="10">10. Rawat Jalan</option>
                     <option value="20">20. Rawat Inap</option>
                     <option value="50">50. Promotif Preventif</option>
@@ -88,7 +96,7 @@
     <fieldset class="min-w-0 space-y-2">
         <legend class="sr-only">Kunjungan</legend>
         <label class="inline-flex cursor-pointer items-center gap-2 text-section-title font-semibold">
-            <input type="checkbox" x-model="visitEnabled" checked class="size-4 accent-teal-700" /> Kunjungan
+            <input type="checkbox" x-model="visitEnabled" x-bind:disabled="editing" checked class="size-4 accent-teal-700" /> Kunjungan
         </label>
         <fieldset aria-label="Isian kunjungan" x-bind:disabled="!visitEnabled" class="grid min-w-0 gap-3 disabled:opacity-60 lg:grid-cols-2">
             @foreach ([
@@ -102,7 +110,7 @@
                                 <flux:input id="pcare-tgl-kunj" type="date" x-bind:value="registrationDate" readonly class="min-w-0 flex-1" />
                             </x-cppt-bridging-field>
                             <x-cppt-bridging-field label="Tgl Pulang" picker>
-                                <flux:input id="pcare-tgl-pulang" name="tglPulang" type="date" :value="$examDate" class="min-w-0 flex-1" />
+                                <flux:input id="pcare-tgl-pulang" name="tglPulang" type="date" :value="$prefill['dischargeDate'] ?? $examDate" class="min-w-0 flex-1" />
                             </x-cppt-bridging-field>
                         </div>
                     @endif
@@ -116,7 +124,7 @@
                                     <flux:input aria-label="Kode Diagnosa 1" name="kode-diagnosa-1" :value="$code" x-model="diagnosisCode" class="w-20! shrink-0" />
                                 @elseif ($label === 'Status Pulang')
                                     <flux:input aria-label="Kode Status Pulang" name="kode-status-pulang" :value="$code"
-                                        x-bind:value="referralEnabled ? '4' : '3'" readonly class="w-20! shrink-0" />
+                                        x-bind:value="editing ? @js($code) : (referralEnabled ? '4' : '3')" readonly class="w-20! shrink-0" />
                                 @else
                                     <flux:input :aria-label="'Kode '.$label" :name="'kode-'.$field" :value="$code" class="w-20! shrink-0" />
                                 @endif
@@ -124,7 +132,7 @@
                             @if ($label === 'Diagnosa 1')
                                 <flux:input :id="$id" :name="$field" :value="$name" x-model="diagnosisName" />
                             @elseif ($label === 'Status Pulang')
-                                <flux:input :id="$id" :value="$name" x-bind:value="referralEnabled ? 'Rujuk Lanjut' : 'Berobat Jalan'" readonly />
+                                <flux:input :id="$id" :value="$name" x-bind:value="editing ? @js($name) : (referralEnabled ? 'Rujuk Lanjut' : 'Berobat Jalan')" readonly />
                             @else
                                 <flux:input :id="$id" :name="$field" :value="$name" />
                             @endif
@@ -138,7 +146,7 @@
         <legend class="px-1 text-section-title font-semibold">Rujuk Lanjut</legend>
         <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
             <label class="inline-flex items-center gap-2 text-compact-table has-[:enabled]:cursor-pointer">
-                <input type="checkbox" x-model="referralEnabled" x-bind:disabled="!visitEnabled" class="size-4 accent-teal-700" />
+                <input type="checkbox" x-model="referralEnabled" x-bind:disabled="editing || !visitEnabled" class="size-4 accent-teal-700" />
                 Isi data rujukan
             </label>
             <x-cppt-bridging-field label="Tgl. Est. Rujuk" class="flex-none">
@@ -147,7 +155,7 @@
         </div>
         <fieldset aria-label="Isian rujukan" x-bind:disabled="!visitEnabled || !referralEnabled" class="min-w-0 space-y-2 disabled:opacity-60 [&_div>label]:w-32">
             <label class="inline-flex cursor-pointer items-center gap-2 text-xs">
-                <input type="radio" name="referralType" value="subspesialis" x-model="referralType" class="size-4 accent-teal-700" />
+                <input type="radio" name="referralType" value="subspesialis" x-model="referralType" x-bind:disabled="editing" class="size-4 accent-teal-700" />
                 Rujukan Subspesialis
             </label>
             <fieldset aria-label="Isian rujukan subspesialis" x-bind:disabled="referralType !== 'subspesialis'" class="grid min-w-0 gap-2 lg:grid-cols-2">
@@ -189,7 +197,7 @@
                 'thalassemia-hemofilia' => ['Rujukan Khusus Thalasemia dan Hemofilia', 'blood-disorder', 'bloodDisorderCode', 'bloodDisorderProvider', $bloodDisorderOptions],
             ] as $type => [$label, $picker, $codeProperty, $providerProperty, $options])
                 <label class="inline-flex cursor-pointer items-center gap-2 text-xs">
-                    <input type="radio" name="referralType" value="{{ $type }}" x-model="referralType" class="size-4 accent-teal-700" />
+                    <input type="radio" name="referralType" value="{{ $type }}" x-model="referralType" x-bind:disabled="editing" class="size-4 accent-teal-700" />
                     {{ $label }}
                 </label>
                 <fieldset aria-label="{{ $label }}" x-bind:disabled="referralType !== @js($type)" class="min-w-0 space-y-2">
@@ -206,7 +214,7 @@
                         <flux:input :id="'pcare-ppk-rujukan-'.$type" x-bind:value="$wire[@js($providerProperty)]?.name ?? ''" readonly />
                     </x-cppt-bridging-field>
                     <x-cppt-bridging-field label="Catatan" :input-id="'pcare-catatan-'.$type">
-                        <flux:textarea :id="'pcare-catatan-'.$type" name="catatan" rows="2" />
+                        <flux:textarea :id="'pcare-catatan-'.$type" name="catatan" rows="2">{{ $prefill['referralNote'] ?? '' }}</flux:textarea>
                     </x-cppt-bridging-field>
                 </fieldset>
             @endforeach

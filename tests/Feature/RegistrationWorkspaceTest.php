@@ -3,6 +3,7 @@
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
 
@@ -104,6 +105,132 @@ function addRegistrationPatient(string $number, string $name): void
     ]);
 }
 
+test('staff can create and edit a general patient in the picker and confirm deletion', function () {
+    $operator = User::factory()->create();
+    config(['simrs.registration_operator_ids' => [$operator->id]]);
+    $this->actingAs($operator);
+    $db = DB::connection('khanza');
+    $schema = $db->getSchemaBuilder();
+    $schema->table('pasien', function (Blueprint $table): void {
+        foreach (['jk', 'no_tlp', 'gol_darah', 'pekerjaan', 'stts_nikah', 'agama', 'umur', 'pnd', 'kd_prop',
+            'pekerjaanpj', 'alamatpj', 'kelurahanpj', 'kecamatanpj', 'kabupatenpj', 'propinsipj',
+            'perusahaan_pasien', 'suku_bangsa', 'bahasa_pasien', 'cacat_fisik', 'email', 'nip'] as $column) {
+            $table->string($column)->nullable();
+        }
+    });
+    $schema->create('kiosk_configurations', fn (Blueprint $table) => $table->id());
+    $schema->create('set_no_rkm_medis', fn (Blueprint $table) => $table->string('no_rkm_medis'));
+    $db->table('set_no_rkm_medis')->insert(['no_rkm_medis' => '000001']);
+    foreach ([
+        'propinsi' => ['kd_prop', 'nm_prop', 1],
+        'perusahaan_pasien' => ['kode_perusahaan', 'nama_perusahaan', '-'],
+        'suku_bangsa' => ['id', 'nama_suku_bangsa', 1],
+        'bahasa_pasien' => ['id', 'nama_bahasa', 1],
+        'cacat_fisik' => ['id', 'nama_cacat', 1],
+    ] as $name => [$key, $label, $value]) {
+        $schema->create($name, function (Blueprint $table) use ($key, $label): void {
+            $table->string($key)->primary();
+            $table->string($label);
+        });
+        $db->table($name)->insert([$key => $value, $label => '-']);
+    }
+    foreach (['kelurahan' => 'kel', 'kecamatan' => 'kec', 'kabupaten' => 'kab'] as $name => $suffix) {
+        $db->table($name)->insert(['kd_'.$suffix => 1, 'nm_'.$suffix => '-']);
+    }
+    $db->table('penjab')->insert(['kd_pj' => 'UMU', 'png_jawab' => 'Umum']);
+    $db->table('propinsi')->insert(['kd_prop' => 2, 'nm_prop' => 'SUMATERA UTARA']);
+    Http::preventStrayRequests();
+    $regionApi = 'https://www.emsifa.com/api-wilayah-indonesia/api/';
+    Http::fake([
+        $regionApi.'provinces.json' => Http::response([['id' => '12', 'name' => 'SUMATERA UTARA'], ['id' => '13', 'name' => 'SUMATERA BARAT']]),
+        $regionApi.'regencies/12.json' => Http::response([['id' => '1216', 'name' => 'HUMBANG HASUNDUTAN']]),
+        $regionApi.'regencies/13.json' => Http::response([['id' => '1301', 'name' => 'KEPULAUAN MENTAWAI']]),
+        $regionApi.'districts/1216.json' => Http::response([['id' => '1216030', 'name' => 'LINTONG NIHUTA']]),
+        $regionApi.'villages/1216030.json' => Http::response([['id' => '1216030001', 'name' => 'SIBUNTUON']]),
+    ]);
+
+    $picker = Livewire::test('registrasi.workspace')
+        ->call('openPatientSearch')
+        ->call('beginPatientForm')
+        ->assertStatus(200)
+        ->assertNotDispatched('toast-show')
+        ->assertSet('patientFormOpen', true)
+        ->assertSet('patientForm.no_rkm_medis', '00-00-02')
+        ->call('savePatient')
+        ->assertDispatched('toast-show')
+        ->assertHasNoErrors()
+        ->set('patientForm.no_rkm_medis', '00-00-08')
+        ->set('patientForm.nm_pasien', 'Pasien Umum Uji')
+        ->set('patientForm.jk', 'P')
+        ->set('patientForm.tgl_lahir', '1992-05-01')
+        ->set('patientForm.kd_pj', 'UMU')
+        ->assertSee('SUMATERA UTARA')
+        ->assertDontSee('HUMBANG HASUNDUTAN')
+        ->set('patientRegionIds.provinces', '12')
+        ->assertSee('HUMBANG HASUNDUTAN')
+        ->call('savePatient')
+        ->assertDispatched('toast-show', dataset: ['variant' => 'danger'])
+        ->assertSet('patientFormOpen', true)
+        ->set('patientRegionIds.regencies', '1216')
+        ->set('patientRegionIds.districts', '1216030')
+        ->set('patientRegionIds.villages', '1216030001')
+        ->set('patientRegionIds.provinces', '13')
+        ->assertSet('patientRegionIds', ['provinces' => '13'])
+        ->assertSee('KEPULAUAN MENTAWAI')
+        ->assertDontSee('HUMBANG HASUNDUTAN')
+        ->set('patientRegionIds.provinces', '12')
+        ->set('patientRegionIds.regencies', '1216')
+        ->set('patientRegionIds.districts', '1216030')
+        ->set('patientRegionIds.villages', '1216030001')
+        ->set('patientForm.alamatpj', 'Alamat lama P.J.')
+        ->set('usePatientAddressForGuarantor', true)
+        ->set('patientForm.alamat', 'Jl. Pasien Uji')
+        ->call('savePatient')
+        ->assertDispatched('toast-show', function (string $event, array $params): bool {
+            expect($params['slots']['text'])->toBe('No. Rekam Medis 00-00-08');
+
+            return true;
+        })
+        ->assertSet('patientFormOpen', false)
+        ->assertSet('patientSearchOpen', true)
+        ->assertSet('patientSearch', '00-00-08')
+        ->assertSet('medicalRecordNumber', '00-00-08')
+        ->assertSet('payerCode', 'UMU')
+        ->assertSee('Pasien Umum Uji');
+    expect($db->table('pasien')->where('no_rkm_medis', '00-00-08')->exists())->toBeTrue();
+    expect((int) $db->table('pasien')->where('no_rkm_medis', '00-00-08')->value('kd_prop'))->toBe(2);
+    $this->assertDatabaseHas('pasien', [
+        'no_rkm_medis' => '00-00-08', 'alamatpj' => 'Jl. Pasien Uji', 'propinsipj' => 'SUMATERA UTARA',
+        'kabupatenpj' => 'HUMBANG HASUNDUTAN', 'kecamatanpj' => 'LINTONG NIHUTA', 'kelurahanpj' => 'SIBUNTUON',
+    ], 'khanza');
+
+    $picker->call('beginPatientForm', '00-00-08')
+        ->assertSet('patientForm.nm_pasien', 'Pasien Umum Uji')
+        ->assertSee('SIBUNTUON')
+        ->set('patientForm.nm_pasien', 'Nama Diperbarui')
+        ->call('savePatient')
+        ->assertSet('patientName', 'Nama Diperbarui');
+
+    $schema->create('catatan_pasien_uji', function (Blueprint $table): void {
+        $table->string('rm');
+        $table->foreign('rm')->references('no_rkm_medis')->on('pasien')->cascadeOnDelete();
+    });
+    $db->table('catatan_pasien_uji')->insert(['rm' => '00-00-08']);
+    $picker->set('checkedPatients', ['00-00-08'])
+        ->call('confirmPatientDeletion')
+        ->assertSee('Konfirmasi hapus pasien')
+        ->call('deletePatients')
+        ->assertDispatched('toast-show');
+    expect($db->table('pasien')->where('no_rkm_medis', '00-00-08')->exists())->toBeTrue();
+
+    $db->table('catatan_pasien_uji')->delete();
+    $picker->set('checkedPatients', ['00-00-08'])
+        ->call('confirmPatientDeletion')
+        ->call('deletePatients')
+        ->assertSet('medicalRecordNumber', '');
+    expect($db->table('pasien')->where('no_rkm_medis', '00-00-08')->exists())->toBeFalse();
+});
+
 test('verified staff can search and select patients while keeping edited registration fields', function () {
     $this->actingAs(User::factory()->create());
     addRegistrationPatient('000001', 'Dewi Lestari');
@@ -119,8 +246,14 @@ test('verified staff can search and select patients while keeping edited registr
         ->assertSee('aria-label="Jalankan jam registrasi otomatis"', escape: false)
         ->assertDontSee('Kunci jam')
         ->assertSee('step="1"', escape: false)
-        ->assertSee('data-modal="registration-input"', escape: false)
-        ->assertDontSee('<details', escape: false)
+        ->assertSee('data-modal="registration-patient-search"', escape: false)
+        ->assertSee('id="registration-accordion"', escape: false)
+        ->assertSee('form="registration-form"', escape: false)
+        ->assertSee('aria-label="Kode Dokter"', escape: false)
+        ->assertSee('aria-label="Kode Poli"', escape: false)
+        ->assertSee('wire:model.live.change="doctorCode"', escape: false)
+        ->assertSee('wire:model.live.change="clinicCode"', escape: false)
+        ->assertDontSee('data-modal="registration-input"', escape: false)
         ->assertSee('aria-label="Cari pasien"', escape: false)
         ->set('doctorCode', 'D01')
         ->set('registrationClockRunning', false)
@@ -129,7 +262,7 @@ test('verified staff can search and select patients while keeping edited registr
         ->call('openPatientSearch')
         ->assertDispatched('registration-focus', target: 'registration-patient-search')
         ->assertSee('Kembali ke form')
-        ->assertDontSee('Dokter Tujuan')
+        ->assertSee('Dokter Tujuan')
         ->set('patientSearch', '%')
         ->assertSee('Pasien tidak ditemukan.')
         ->set('patientSearch', '000001')
@@ -150,7 +283,7 @@ test('verified staff can search and select patients while keeping edited registr
         ->assertSet('registrationTime', '10:05:42')
         ->call('openPatientSearch')
         ->call('selectPatient', '999999')
-        ->assertHasErrors('medicalRecordNumber')
+        ->assertDispatched('toast-show', slots: ['text' => 'Pasien tidak ditemukan. Pilih pasien lain.', 'heading' => 'Periksa data registrasi'])
         ->call('closePatientSearch')
         ->assertDispatched('registration-focus', target: 'registration-open-patient-search')
         ->assertSee('Dokter Tujuan')
@@ -201,6 +334,8 @@ test('the patient picker shows Khanza identity fields and fills the registration
         ->assertSet('guarantor', 'Keluarga Dewi Lestari')
         ->assertSet('payerCode', 'P01')
         ->assertSet('cardNumber', '000123000001')
+        ->assertSet('patientNik', '0000000000000001')
+        ->assertSet('patientAddress', 'Jalan Simulasi Nomor 1')
         ->assertSee('value="000001"', escape: false)
         ->assertSee('value="Dewi Lestari"', escape: false)
         ->assertSee('Penjamin Uji');
@@ -276,7 +411,7 @@ test('suggested numbers follow the date and doctor independently of the clinic',
         ->assertSet('registrationNumber', 'AL-001')
         ->set('doctorCode', 'D03')
         ->assertSet('registrationNumber', '')
-        ->assertHasErrors('registrationNumber');
+        ->assertDispatched('toast-show', dataset: ['variant' => 'danger']);
 
     expect($connection->table('reg_periksa')->count())->toBe(4);
 });
@@ -299,12 +434,14 @@ test('verified staff can save a new outpatient visit and repeated numbers are re
     ]);
     $connection->table('penjab')->insert(['kd_pj' => 'P01', 'png_jawab' => 'UMUM']);
 
+    $connection->table('penjab')->insert(['kd_pj' => '-', 'png_jawab' => '-', 'status' => '0']);
     $component = Livewire::test('registrasi.workspace')
         ->call('openRegistration')
         ->set('doctorCode', 'D01')
         ->set('clinicCode', 'U01')
         ->call('openPatientSearch')
         ->call('selectPatient', '000001')
+        ->set('payerCode', '-')
         ->set('registrationTime', '10:05')
         ->call('saveRegistration')
         ->assertHasNoErrors()
@@ -321,6 +458,7 @@ test('verified staff can save a new outpatient visit and repeated numbers are re
         'no_reg' => 'AB-001',
         'jam_reg' => '10:05:00',
         'no_rkm_medis' => '000001',
+        'kd_pj' => '-',
         'p_jawab' => 'Keluarga Pasien Uji',
         'almt_pj' => 'Jalan Uji',
         'hubunganpj' => 'IBU',
@@ -341,18 +479,17 @@ test('verified staff can save a new outpatient visit and repeated numbers are re
         ->call('selectPatient', '000001')
         ->set('visitNumber', '2026/11/25/000001')
         ->call('saveRegistration')
-        ->assertHasErrors('visitNumber')
-        ->assertNotDispatched('toast-show')
+        ->assertDispatched('toast-show', slots: ['text' => 'No. Rawat sudah dipakai. Masukkan nomor lain.', 'heading' => 'Periksa data registrasi'])
         ->set('visitNumber', '2026/11/25/000002')
         ->set('registrationNumber', 'AB-001')
         ->call('saveRegistration')
-        ->assertHasErrors('registrationNumber');
+        ->assertDispatched('toast-show', slots: ['text' => 'No. Registrasi sudah dipakai dokter ini pada tanggal tersebut.', 'heading' => 'Periksa data registrasi']);
 
     $connection->table('kamar_inap')->insert(['no_rawat' => '2026/11/25/000001', 'stts_pulang' => '-']);
     $component->set('registrationNumber', 'AB-002')
         ->call('saveRegistration')
-        ->assertHasErrors('medicalRecordNumber')
-        ->assertSee('Pasien masih dalam perawatan di kamar inap.');
+        ->assertDispatched('toast-show', slots: ['text' => 'Pasien masih dalam perawatan di kamar inap.', 'heading' => 'Periksa data registrasi'])
+        ->assertDontSee('Pasien masih dalam perawatan di kamar inap.');
 
     $this->assertDatabaseCount('reg_periksa', 1, 'khanza');
 });
@@ -383,7 +520,9 @@ test('authorized row actions load and update a visit then delete it after separa
 
     $component = Livewire::test('registrasi.workspace')
         ->assertSee('Aksi kunjungan 2026/11/25/000014')
+        ->assertSee('aria-label="Edit registrasi 2026/11/25/000014"', escape: false)
         ->call('openVisitEdit', '2026/11/25/000014')
+        ->assertDispatched('registration-form-open')
         ->assertSee('Edit Registrasi')
         ->assertSet('visitNumber', '2026/11/25/000014')
         ->assertSet('registrationNumber', 'AB-014')
@@ -411,19 +550,26 @@ test('authorized row actions load and update a visit then delete it after separa
     expect($connection->table('reg_periksa')->where('no_rawat', '2026/11/25/000014')->value('p_jawab'))
         ->toBe('Usulan perubahan');
 
-    $connection->table('catatan_uji')->insert(['no_rawat' => '2026/11/25/000014']);
-    $component->call('confirmVisitDeletion', '2026/11/25/000014')
+    $numbers = ['2026/11/25/000013', '2026/11/25/000014'];
+    $row = $connection->table('reg_periksa')->where('no_rawat', $numbers[1])->first();
+    $connection->table('reg_periksa')->insert(array_replace((array) $row, ['no_rawat' => $numbers[0], 'no_reg' => 'AB-013']));
+    $connection->table('catatan_uji')->insert(['no_rawat' => $numbers[1]]);
+    $component->set('selectedVisits', $numbers)->call('confirmVisitDeletion')
+        ->assertSet('deletingVisitNumbers', $numbers)
+        ->assertSee('2 registrasi')
+        ->call('cancelVisitDeletion')->assertSet('selectedVisits', $numbers);
+    $this->assertDatabaseCount('reg_periksa', 2, 'khanza');
+    $component->call('confirmVisitDeletion')
         ->call('deleteVisit')
-        ->assertHasErrors('visitAction')
-        ->assertNotDispatched('toast-show');
+        ->assertDispatched('toast-show', dataset: ['variant' => 'danger']);
     $this->assertDatabaseCount('catatan_uji', 1, 'khanza');
-    $this->assertDatabaseCount('reg_periksa', 1, 'khanza');
+    $this->assertDatabaseCount('reg_periksa', 2, 'khanza');
 
     $connection->table('catatan_uji')->delete();
     $component
-        ->call('confirmVisitDeletion', '2026/11/25/000014')
-        ->assertSet('deletingVisitNumber', '2026/11/25/000014')
-        ->assertSee('Apakah Anda yakin ingin menghapus registrasi')
+        ->call('confirmVisitDeletion')
+        ->assertSet('deletingVisitNumbers', $numbers)
+        ->assertSee('2 registrasi')
         ->call('deleteVisit')
         ->assertHasNoErrors()
         ->assertDispatched('toast-show', dataset: ['variant' => 'danger'])
@@ -494,19 +640,22 @@ test('the visits list shows every visit for the Jakarta date in time order witho
         ->assertSee('2026/11/25/000003')
         ->assertDontSee('2026/11/24/000001')
         ->set('filterStartDate', '2026-11-24')
-        ->set('filterEndDate', '2026-11-25')
+        ->set('filterEndDate', '2026-11-24')
+        ->assertSee('wire:model="filterEndDate"', escape: false)
         ->set('filterDoctorCode', 'D01')
         ->set('filterClinicCode', 'U01')
         ->call('applyVisitFilters')
-        ->assertSee('2026/11/25/000003')
+        ->assertDontSee('2026/11/25/000003')
         ->assertSee('2026/11/24/000001')
         ->assertDontSee('2026/11/25/000002')
         ->assertDontSee('2026/11/25/000001')
-        ->set('filterEndDate', '2026-11-23')
+        ->set('filterStartDate', '')
         ->call('applyVisitFilters')
-        ->assertHasErrors(['filterEndDate' => 'after_or_equal'])
+        ->assertDispatched('toast-show', dataset: ['variant' => 'danger'])
         ->assertSee('2026/11/24/000001')
+        ->set('filterStartDate', '2026-11-25')
         ->set('filterEndDate', '2026-11-25')
+        ->call('applyVisitFilters')
         ->set('filterSearch', '000003')
         ->assertSee('2026/11/25/000003')
         ->assertDontSee('2026/11/24/000001')
@@ -518,6 +667,15 @@ test('the visits list shows every visit for the Jakarta date in time order witho
         ->assertSee('Pasien Terbaru')
         ->set('filterSearch', '%')
         ->assertSee('Tidak ada kunjungan yang sesuai dengan filter');
+
+    Livewire::test('registrasi.workspace')
+        ->assertSet('filterStartDate', '2026-11-25')
+        ->assertSet('filterEndDate', '2026-11-25')
+        ->assertSet('filterSearch', '%')
+        ->assertSet('filterClinicCode', 'U01');
+    Livewire::test('rawat-jalan.queue')
+        ->assertSet('filterSearch', '')
+        ->assertSet('filterClinicCode', '');
 });
 
 test('unverified staff cannot access the registration workspace', function () {

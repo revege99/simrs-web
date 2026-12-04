@@ -2,7 +2,6 @@
 
 namespace App\Actions;
 
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -15,7 +14,6 @@ class CallOutpatientQueue
     {
         $db = DB::connection('khanza');
         $today = now('Asia/Jakarta')->toDateString();
-        $scope = ['kd_dokter' => $doctor, 'kd_poli' => $clinic];
         $query = $db->table('reg_periksa as visit')
             ->join('pasien as patient', 'patient.no_rkm_medis', '=', 'visit.no_rkm_medis')
             ->leftJoin('maping_poliklinik_pcare as mapping', 'mapping.kd_poli_rs', '=', 'visit.kd_poli')
@@ -30,17 +28,28 @@ class CallOutpatientQueue
         $skipped = $db->table('antrian_skip')->where('kd_dokter', $doctor)
             ->where('tanggal', '>=', $today.' 00:00:00')->whereNotNull('no_rawat')->pluck('no_rawat');
         if ($mode === 'skipped') {
-            return $query->whereIn('visit.no_rawat', $skipped)->orderBy('visit.no_rawat')->first();
+            return $query->whereIn('visit.no_rawat', $skipped)->get()
+                ->sortBy($this->queueOrder(...))->first();
         }
-        $current = $db->table('antripoli')->where($scope + ['tanggal' => $today])
-            ->orderByDesc('no_rawat')->value('no_rawat');
-        $resolved = $db->table('outpatient_queue_calls')->where($scope + ['queue_date' => $today])
-            ->whereIn('status', ['hadir', 'tidak_hadir'])->pluck('no_rawat');
+        $current = $db->table('antripoli as queue')
+            ->join('reg_periksa as active', 'active.no_rawat', '=', 'queue.no_rawat')
+            ->where('queue.kd_dokter', $doctor)->where('queue.kd_poli', $clinic)->where('queue.tanggal', $today)
+            ->where('active.kd_dokter', $doctor)->where('active.kd_poli', $clinic)->where('active.tgl_registrasi', $today)
+            ->orderByDesc('queue.no_rawat')->first(['active.no_rawat', 'active.no_reg']);
+        $currentOrder = $current === null ? null : $this->queueOrder($current);
 
         return $query->whereIn('visit.stts', ['Belum', 'Berkas Diterima'])
-            ->when($current, fn (Builder $query) => $query->where('visit.no_rawat', '>', $current))
-            ->whereNotIn('visit.no_rawat', $skipped->merge($resolved)->all())
-            ->orderBy('visit.no_rawat')->first();
+            ->whereNotIn('visit.no_rawat', $skipped->all())
+            ->get()->sortBy($this->queueOrder(...))
+            ->first(fn (object $visit): bool => $currentOrder === null || $this->queueOrder($visit) > $currentOrder);
+    }
+
+    /** @return array{int, string} */
+    private function queueOrder(object $visit): array
+    {
+        $hasNumber = preg_match('/([0-9]+)$/D', trim((string) $visit->no_reg), $parts) === 1;
+
+        return [$hasNumber ? (int) $parts[1] : PHP_INT_MAX, (string) $visit->no_rawat];
     }
 
     public function handle(string $mode, string $doctor, string $clinic, string $number, string $status, int $userId, ?string $ip): string
@@ -58,7 +67,7 @@ class CallOutpatientQueue
                 throw ValidationException::withMessages(['queueCall' => 'Antrean sudah berubah. Buka pilihan panggilan kembali.']);
             }
             $ledger = $db->table('outpatient_queue_calls')->where($key)->first();
-            $updates = $scope + ['queue_date' => $date, 'status' => $status, 'called_at' => $now->format('Y-m-d H:i:s.u')];
+            $updates = $scope + ['queue_date' => $date, 'status' => $status, 'called_at' => $ledger?->called_at ?? $now->format('Y-m-d H:i:s.u')];
 
             if ($status === 'skip') {
                 $db->table('antrian_skip')->updateOrInsert($key, [
@@ -71,7 +80,9 @@ class CallOutpatientQueue
 
             $card = trim((string) $visit->no_peserta);
             $mappedClinic = trim((string) $visit->kd_poli_pcare);
-            $send = ! in_array($ledger?->bpjs_outcome, ['success', 'pending', 'uncertain'], true)
+            $alreadyRecorded = $db->table('antrean_fktp_attendances')->where($key)->exists();
+            $previousOutcome = $alreadyRecorded ? 'success' : $ledger?->bpjs_outcome;
+            $send = ! in_array($previousOutcome, ['success', 'pending', 'uncertain'], true)
                 && preg_match('/^[0-9]{13}$/D', $card) && $mappedClinic !== '';
             $bpjsStatus = $status === 'hadir' ? 1 : 2;
             if ($send) {
@@ -82,13 +93,14 @@ class CallOutpatientQueue
             $db->table('outpatient_queue_calls')->updateOrInsert($key, $updates);
             $active = $scope + ['tanggal' => $date];
             $db->table('antripoli')->updateOrInsert($active + $key, ['noReg' => $visit->no_reg, 'status' => '0']);
+            $db->table('antripoli')->where($scope)->where('tanggal', '<', $date)->delete();
             $db->table('antripoli')->where($active)->where('no_rawat', '<>', $number)->delete();
             $db->table('antrian_skip')->where($key)->delete();
 
             return [
                 'payload' => $send ? ['tanggalperiksa' => $date, 'kodepoli' => $mappedClinic,
                     'nomorkartu' => $card, 'status' => $bpjsStatus, 'waktu' => $now->getTimestampMs()] : null,
-                'message' => match ($ledger?->bpjs_outcome) {
+                'message' => match ($previousOutcome) {
                     'success' => 'Display diperbarui. Antrol sudah pernah menerima status pasien ini.',
                     'pending', 'uncertain' => 'Display diperbarui. Hasil pengiriman Antrol sebelumnya perlu diperiksa.',
                     default => 'Display diperbarui. Pastikan kartu BPJS dan mapping poli tersedia.',
@@ -109,30 +121,67 @@ class CallOutpatientQueue
 
             return 'Display diperbarui. Hasil pengiriman Antrol belum pasti.';
         }
-        $db->table('outpatient_queue_calls')->where($key)->update([
-            'bpjs_outcome' => $reply['outcome'], 'bpjs_code' => $reply['code'],
-            'bpjs_message' => $reply['message'], 'bpjs_reference' => $reply['reference'],
-        ]);
+        $db->transaction(function () use ($db, $key, $reply, $result, $now): void {
+            $db->table('outpatient_queue_calls')->where($key)->update([
+                'bpjs_outcome' => $reply['outcome'], 'bpjs_code' => $reply['code'],
+                'bpjs_message' => $reply['message'], 'bpjs_reference' => $reply['reference'],
+            ]);
+
+            if ($reply['outcome'] === 'success' && $reply['code'] === 200) {
+                $payload = $result['payload'];
+                $db->table('antrean_fktp_attendances')->insertOrIgnore($key + [
+                    'waktu_hadir' => $payload['status'] === 1 ? $now->toDateTimeString() : null,
+                    'waktu_tidak_hadir' => $payload['status'] === 2 ? $now->toDateTimeString() : null,
+                    'waktu_payload' => $payload['waktu'],
+                ]);
+            }
+        }, attempts: 3);
 
         return 'Display diperbarui. Antrol: '.$reply['message'];
+    }
+
+    public function announce(string $mode, string $doctor, string $clinic, ?string $selected): ?object
+    {
+        $db = DB::connection('khanza');
+
+        return $db->transaction(function () use ($db, $mode, $doctor, $clinic, $selected): ?object {
+            $db->table('dokter')->where('kd_dokter', $doctor)->lockForUpdate()->first();
+            $visit = $this->candidate($mode, $doctor, $clinic, $selected);
+            if ($visit === null) {
+                return null;
+            }
+
+            $now = now('Asia/Jakarta');
+            $db->table('outpatient_queue_calls')->updateOrInsert(
+                ['no_rawat' => $visit->no_rawat],
+                fn (bool $exists): array => [
+                    'called_at' => $now->format('Y-m-d H:i:s.u'),
+                ] + ($exists ? [] : [
+                    'queue_date' => $now->toDateString(), 'kd_dokter' => $doctor, 'kd_poli' => $clinic, 'status' => 'dipanggil',
+                ]),
+            );
+
+            return $visit;
+        }, attempts: 3);
     }
 
     public function display(): array
     {
         $db = DB::connection('khanza');
         $today = now('Asia/Jakarta')->toDateString();
-        $calls = $db->table('outpatient_queue_calls')->where('queue_date', $today)->where('status', '<>', 'skip')
+        $calls = $db->table('outpatient_queue_calls')->where('queue_date', $today)
             ->orderByDesc('called_at')->orderByDesc('no_rawat')->limit(8)->pluck('called_at', 'no_rawat');
         $details = $db->table('reg_periksa as visit')
             ->join('pasien as patient', 'patient.no_rkm_medis', '=', 'visit.no_rkm_medis')
             ->leftJoin('poliklinik as clinic', 'clinic.kd_poli', '=', 'visit.kd_poli')
+            ->leftJoin('dokter as doctor', 'doctor.kd_dokter', '=', 'visit.kd_dokter')
             ->whereIn('visit.no_rawat', $calls->keys())
-            ->get(['visit.no_rawat', 'visit.no_reg as number', 'patient.nm_pasien as patient', 'clinic.nm_poli as clinic'])
+            ->get(['visit.no_rawat', 'visit.no_reg as number', 'patient.nm_pasien as patient', 'clinic.nm_poli as clinic', 'doctor.nm_dokter as doctor'])
             ->keyBy('no_rawat');
         $recent = $calls->filter(fn (string $time, string $visit): bool => $details->has($visit))
             ->map(fn (string $time, string $visit): array => [
                 'number' => $details[$visit]->number, 'patient' => $details[$visit]->patient,
-                'clinic' => $details[$visit]->clinic, 'called_at' => $time,
+                'clinic' => $details[$visit]->clinic, 'doctor' => $details[$visit]->doctor, 'called_at' => $time,
             ])->values();
         $clinics = $db->table('antripoli as queue')
             ->leftJoin('poliklinik as clinic', 'clinic.kd_poli', '=', 'queue.kd_poli')
