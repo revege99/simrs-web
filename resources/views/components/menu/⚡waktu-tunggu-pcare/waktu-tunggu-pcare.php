@@ -40,7 +40,7 @@ new class extends Component
     {
         try {
             $sentQueue = DB::connection('khanza')->table('antrean_terkirim_bpjs')
-                ->where('status_code', 200)
+                ->whereIn('status_code', [200, 201])
                 ->groupBy('no_rawat')
                 ->selectRaw('no_rawat, MIN(tgl_kirim) as taken_at');
 

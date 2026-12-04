@@ -170,7 +170,7 @@ test('the display menu opens the queue display in a new tab for authorized users
         ->assertSee('target="_blank" rel="noopener noreferrer"', escape: false);
 });
 
-test('PCare waiting time uses the first successful send and limits doctors to their own visits', function () {
+test('PCare waiting time uses the earliest send with code 200 or 201 and limits doctors to their own visits', function () {
     $schema = Schema::connection('khanza');
     $schema->create('antrean_terkirim_bpjs', function (Blueprint $table): void {
         $table->id();
@@ -190,6 +190,7 @@ test('PCare waiting time uses the first successful send and limits doctors to th
     $db = DB::connection('khanza');
     $visit = '2026/11/26/000001';
     $db->table('antrean_terkirim_bpjs')->insert([
+        ['no_rawat' => $visit, 'tgl_kirim' => '2026-11-26 07:10:01', 'status_code' => 400],
         ['no_rawat' => $visit, 'tgl_kirim' => '2026-11-26 07:15:02', 'status_code' => 201],
         ['no_rawat' => $visit, 'tgl_kirim' => '2026-11-26 07:18:04', 'status_code' => 200],
         ['no_rawat' => $visit, 'tgl_kirim' => '2026-11-26 07:28:07', 'status_code' => 200],
@@ -208,8 +209,8 @@ test('PCare waiting time uses the first successful send and limits doctors to th
 
     Livewire::test('menu.waktu-tunggu-pcare')
         ->assertSee('Pasien Dipanggil')->assertSee('Pasien Tanpa Log')->assertDontSee('Pasien Dokter Lain')
-        ->assertSeeInOrder(['07:18:04', '07:43:22', 'Tidak Hadir', '1795653802000'])
-        ->assertDontSee('07:15:02')->assertDontSee('07:28:07')
+        ->assertSeeInOrder(['07:15:02', '07:43:22', 'Tidak Hadir', '1795653802000'])
+        ->assertDontSee('07:10:01')->assertDontSee('07:18:04')->assertDontSee('07:28:07')
         ->set('filterDoctorCode', 'D02')->call('applyVisitFilters')
         ->assertSet('filterDoctorCode', 'D01')->assertDontSee('Pasien Dokter Lain');
 });
