@@ -10,6 +10,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
 
@@ -142,13 +143,13 @@ test('kiosk uses the searched NIK when PCare omits it but rejects a different NI
     $this->postJson(route('kiosk.lookup'), $input)->assertUnprocessable()->assertJsonPath('message', 'Nomor identitas tidak cocok.');
 });
 
-test('online lookup finds an existing medical record by verified card or NIK despite outdated local details', function (): void {
+test('both kiosk tabs find a unique medical record by verified card or NIK despite outdated local details', function (): void {
     $patients = DB::connection('khanza')->table('pasien');
     $patient = (clone $patients)->where('no_rkm_medis', '000001');
     $patient->update(['tgl_lahir' => '1980-01-02']);
 
     $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk()->assertJsonPath('rm', '000001');
-    $this->postJson(route('kiosk.lookup'), kioskLookupData('scheduled'))->assertOk()->assertJsonPath('rm', null);
+    $this->postJson(route('kiosk.lookup'), kioskLookupData('scheduled'))->assertOk()->assertJsonPath('rm', '000001');
 
     $patient->update(['no_peserta' => '0000000000002']);
     $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk()->assertJsonPath('rm', '000001');
@@ -204,6 +205,25 @@ test('a scheduled kiosk visit uses the local schedule without posting to PCare',
     $this->postJson(route('kiosk.selection'))->assertOk()->assertJsonPath('polis.0.kd_poli', 'U01');
     $this->postJson(route('kiosk.register'), kioskChoice())->assertOk();
     $this->assertDatabaseHas('reg_periksa', ['no_rawat' => '2026/11/26/000001', 'stts' => 'Belum'], 'khanza');
+    Http::assertNothingSent();
+});
+
+test('a failed kiosk write provides a reference and logs the failing table without patient identifiers', function (): void {
+    Log::spy();
+    Http::fake();
+    Schema::connection('khanza')->drop('kiosk_online_registrations');
+
+    $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk();
+    $response = $this->postJson(route('kiosk.register'), kioskChoice())->assertServiceUnavailable()
+        ->assertDontSee('SQLSTATE')->assertDontSee('kiosk_online_registrations');
+
+    Log::shouldHaveReceived('warning')->once()->withArgs(
+        fn (string $message, array $context): bool => $message === 'Anjungan gagal menyimpan kunjungan.'
+            && $context['table'] === 'kiosk_online_registrations'
+            && $context['connection'] === 'khanza'
+            && str_contains($response->json('message'), $context['reference'])
+            && ! str_contains(json_encode($context), '0000000000001'),
+    );
     Http::assertNothingSent();
 });
 

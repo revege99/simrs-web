@@ -18,7 +18,7 @@ class KioskPatients
         return $this->nextNumber($db, $this->counter($db), $this->format->settings());
     }
 
-    public function find(array $participant, bool $lock = false, bool $online = false): ?object
+    public function find(array $participant, bool $lock = false): ?object
     {
         $query = DB::connection('khanza')->table('pasien')->where(function ($query) use ($participant): void {
             $query->where('no_peserta', $participant['noka']);
@@ -29,21 +29,15 @@ class KioskPatients
         if ($lock) {
             $query->lockForUpdate();
         }
-        $patients = $query->limit(2)->get(['no_rkm_medis', 'no_ktp', 'no_peserta', 'tgl_lahir', 'nm_pasien']);
+        $patients = $query->limit(2)->get(['no_rkm_medis']);
         if ($patients->count() > 1) {
             $this->fail('Data pasien perlu disesuaikan oleh petugas.');
         }
-        $patient = $patients->first();
-        if (! $online && $patient && ($patient->tgl_lahir !== $participant['tanggal_lahir']
-            || (! in_array(trim((string) $patient->no_ktp), ['', '-', '0'], true) && $participant['nik'] !== '' && $patient->no_ktp !== $participant['nik'])
-            || (! in_array(trim((string) $patient->no_peserta), ['', '-', '0'], true) && $patient->no_peserta !== $participant['noka']))) {
-            $this->fail('Data pasien perlu disesuaikan oleh petugas.');
-        }
 
-        return $patient;
+        return $patients->first();
     }
 
-    public function create(array $participant, array $address, string $rm, bool $online = false): string
+    public function create(array $participant, array $address, string $rm): string
     {
         if (! preg_match('/^\d{16}$/D', $participant['nik']) || blank($participant['tanggal_lahir'])
             || ! in_array($participant['jenis_kelamin'], ['L', 'P'], true)) {
@@ -52,9 +46,9 @@ class KioskPatients
 
         $db = DB::connection('khanza');
 
-        return $db->transaction(function () use ($db, $participant, $address, $rm, $online): string {
+        return $db->transaction(function () use ($db, $participant, $address, $rm): string {
             $counter = $this->counter($db, lock: true);
-            $existing = $this->find($participant, lock: true, online: $online);
+            $existing = $this->find($participant, lock: true);
             if ($existing !== null) {
                 return $existing->no_rkm_medis;
             }

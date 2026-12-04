@@ -12,6 +12,8 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
@@ -58,7 +60,7 @@ class KioskController extends Controller
         $notice = null;
         if ($participant['aktif']) {
             try {
-                $rm = $patients->find($participant, online: $data['mode'] === 'online')?->no_rkm_medis;
+                $rm = $patients->find($participant)?->no_rkm_medis;
                 $this->store($request, ['mode' => $data['mode'], 'participant' => $participant, 'rm' => $rm, 'expires_at' => now()->addMinutes(15)->timestamp]);
             } catch (ValidationException $exception) {
                 $notice = $exception->validator->errors()->first();
@@ -150,7 +152,7 @@ class KioskController extends Controller
             'alamat_detail' => ['required', 'string', 'max:180'],
         ]);
         try {
-            $state['rm'] = $patients->create($state['participant'], $regions->address($data), $data['no_rkm_medis'], online: $state['mode'] === 'online');
+            $state['rm'] = $patients->create($state['participant'], $regions->address($data), $data['no_rkm_medis']);
             $this->store($request, $state);
 
             return $this->json(['rm' => $state['rm']]);
@@ -179,8 +181,21 @@ class KioskController extends Controller
                 : ($result['existing'] ? 'Anda sudah terdaftar di poli ini hari ini.' : 'Antrean berhasil diambil.')]);
         } catch (ValidationException $exception) {
             return $this->error($exception->validator->errors()->first());
-        } catch (Throwable) {
-            return $this->error('Kunjungan belum dapat disimpan. Silakan coba kembali atau hubungi petugas.', 503);
+        } catch (Throwable $exception) {
+            $reference = (string) Str::uuid();
+            $context = ['reference' => $reference, 'mode' => $state['mode'], 'exception' => $exception::class];
+            if ($exception instanceof QueryException) {
+                preg_match('/\b(?:from|into|update)\s+[`"]?([a-z_][a-z0-9_]*)/i', $exception->getSql(), $table);
+                $context += [
+                    'connection' => $exception->getConnectionName(),
+                    'table' => $table[1] ?? null,
+                    'sqlstate' => $exception->errorInfo[0] ?? null,
+                    'driver_code' => $exception->errorInfo[1] ?? null,
+                ];
+            }
+            Log::warning('Anjungan gagal menyimpan kunjungan.', $context);
+
+            return $this->error('Kunjungan belum dapat disimpan. Hubungi petugas dengan referensi '.$reference.'.', 503);
         }
     }
 
