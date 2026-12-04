@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 class PcareClient
 {
@@ -277,25 +278,49 @@ class PcareClient
             'heartRate' => 0, 'rujukBalik' => 0, 'kdTkp' => '10',
         ];
 
+        $url = $this->pcareRoot($settings['pcare_url']).'/pendaftaran';
+        $started = hrtime(true);
+        $response = null;
+        $code = 0;
+        $outcome = 'uncertain';
+
         try {
             $response = Http::withHeaders($headers)->withoutRedirecting()->connectTimeout(5)->timeout(30)
                 ->withBody(json_encode($payload, JSON_THROW_ON_ERROR), 'text/plain')
-                ->post($this->pcareRoot($settings['pcare_url']).'/pendaftaran');
+                ->post($url);
+
+            $metadata = $response->json('metaData') ?? $response->json('metadata');
+            $code = (int) ($metadata['code'] ?? 0);
+            $rejectionCodes = [400, 401, 403, 404, 422, 429];
+            $outcome = match (true) {
+                $response->successful() && $code === 201 && strtoupper(trim((string) ($metadata['message'] ?? ''))) === 'CREATED' => 'success',
+                in_array($response->status(), $rejectionCodes, true),
+                $response->successful() && in_array($code, $rejectionCodes, true) => 'rejected',
+                default => 'uncertain',
+            };
         } catch (ConnectionException) {
-            return 'uncertain';
+            $outcome = 'connection_error';
+        } finally {
+            $duration = (int) ((hrtime(true) - $started) / 1_000_000);
+            try {
+                DB::table('bridging_logs')->insert([
+                    'reference' => (string) Str::uuid(), 'user_id' => null, 'client_ip' => request()->ip(),
+                    'service' => 'PCare', 'operation' => 'Anjungan Kunjungan Online', 'method' => 'POST', 'url' => $url,
+                    'headers' => BridgingLogDetail::seal($headers), 'payload' => BridgingLogDetail::seal($payload),
+                    'response' => $response === null ? null : BridgingLogDetail::response($response),
+                    'http_status' => $response?->status(), 'bpjs_code' => $code > 0 && $code < 1000 ? $code : null,
+                    'outcome' => $outcome, 'duration_ms' => $duration, 'created_at' => now(),
+                ]);
+            } catch (Throwable) {
+                // A logging failure must not overwrite the outcome of the PCare operation.
+            }
         }
 
-        $metadata = $response->json('metaData') ?? $response->json('metadata');
-        $code = (int) ($metadata['code'] ?? 0);
-        if ($response->successful() && $code === 201 && strtoupper(trim((string) ($metadata['message'] ?? ''))) === 'CREATED') {
-            return 'confirmed';
-        }
-        if (in_array($response->status(), [400, 401, 403, 404, 422, 429], true)
-            || ($response->successful() && in_array($code, [400, 401, 403, 404, 422, 429], true))) {
-            return 'rejected';
-        }
-
-        return 'uncertain';
+        return match ($outcome) {
+            'success' => 'confirmed',
+            'rejected' => 'rejected',
+            default => 'uncertain',
+        };
     }
 
     private function lookupParticipant(string $type, string $number): ?array

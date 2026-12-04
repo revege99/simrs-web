@@ -4,6 +4,7 @@ use App\Actions\BpjsResponseDecoder;
 use App\Actions\KioskPatients;
 use App\Actions\PcareClient;
 use App\Models\User;
+use App\Support\BridgingLogDetail;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -169,6 +170,17 @@ test('online registration posts once before saving the Khanza visit and reuses t
     $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk();
     $this->postJson(route('kiosk.register'), kioskChoice())->assertOk()->assertJsonPath('existing', true);
     Http::assertSentCount(1);
+    $logs = DB::table('bridging_logs')->where('operation', 'Anjungan Kunjungan Online');
+    expect($logs->count())->toBe(1);
+    $log = $logs->first();
+    expect($log->outcome)->toBe('success')
+        ->and($log->http_status)->toBe(201)
+        ->and($log->bpjs_code)->toBe(201)
+        ->and($log->user_id)->toBeNull()
+        ->and(BridgingLogDetail::display($log->headers, ''))->toContain('text/plain')
+        ->and($log->payload)->not->toContain('0000000000001')
+        ->and(BridgingLogDetail::display($log->payload, ''))->toContain('0000000000001')
+        ->and(BridgingLogDetail::display($log->response, ''))->toContain('CREATED');
     Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/pcare-rest/pendaftaran')
         && $request->hasHeader('Content-Type', 'text/plain')
         && json_decode($request->body(), true)['kdPoli'] === '001'
@@ -182,6 +194,7 @@ test('an uncertain PCare outcome is held without a second POST or a local visit'
     $this->postJson(route('kiosk.register'), kioskChoice())->assertUnprocessable();
     $this->assertDatabaseCount('reg_periksa', 0, 'khanza');
     $this->assertDatabaseHas('kiosk_online_registrations', ['state' => 'uncertain', 'no_rawat' => null], 'khanza');
+    $this->assertDatabaseHas('bridging_logs', ['operation' => 'Anjungan Kunjungan Online', 'outcome' => 'uncertain', 'http_status' => 502]);
     Http::assertSentCount(1);
 });
 
