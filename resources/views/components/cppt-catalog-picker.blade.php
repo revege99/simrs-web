@@ -47,6 +47,15 @@
         stock: @js($stock),
         items: [],
         selected: [],
+        @if ($type === 'diagnoses')
+        promoted: [],
+        isSelected(code) {
+            return this.selected.some(item => item.code === code);
+        },
+        @endif
+        get pinnedItems() {
+            return {{ $type === 'diagnoses' ? 'this.promoted' : 'this.selected' }};
+        },
         search: '',
         limit: 40,
         loading: true,
@@ -70,17 +79,25 @@
         },
         get matches() {
             const words = this.search.trim().toLocaleLowerCase('id-ID').split(/\s+/).filter(Boolean);
-            const selectedCodes = new Set(this.selected.map(item => item.code));
+            const pinnedCodes = new Set(this.pinnedItems.map(item => item.code));
             const matches = [];
             for (const item of this.items) {
-                if (selectedCodes.has(item.code) || !words.every(word => item.searchText.includes(word))) continue;
+                if (pinnedCodes.has(item.code) || !words.every(word => item.searchText.includes(word))) continue;
                 matches.push(item);
                 if (matches.length > this.limit) break;
             }
             return matches;
         },
         get rows() {
-            return [...this.selected, ...this.matches.slice(0, this.limit)];
+            return [...this.pinnedItems, ...this.matches.slice(0, this.limit)];
+        },
+        resetPicker() {
+            this.selected = [];
+            @if ($type === 'diagnoses')
+            this.promoted = [];
+            @endif
+            this.search = '';
+            this.limit = 40;
         },
         select(item, quantity) {
             const index = this.selected.findIndex(selected => selected.code === item.code);
@@ -115,8 +132,11 @@
     x-on:submit.prevent="$wire.saveCatalog(selected.map(item => ({
         code: item.code, quantity: item.quantity, directions: item.directions ?? ''
     })))"
-    x-on:cppt-catalog-saved.window="selected = []; search = ''; limit = 40"
-    x-on:cppt-catalog-reset.window="selected = []; search = ''; limit = 40"
+    x-on:cppt-catalog-saved.window="resetPicker()"
+    x-on:cppt-catalog-reset.window="resetPicker()"
+    @if ($type === 'diagnoses')
+    x-on:cppt-promote-diagnoses.window="promoted = [...selected]"
+    @endif
     x-on:cppt-search-catalog.window="search = $event.detail; limit = 40"
     class="space-y-3"
 >
@@ -142,7 +162,7 @@
             </flux:table.columns>
             <flux:table.rows>
                 <template x-for="item in rows" x-bind:key="item.code">
-                    <flux:table.row x-bind:class="item.quantity > 0 ? 'bg-blue-50 dark:bg-blue-950' : ''">
+                    <flux:table.row x-bind:class="{{ $type === 'diagnoses' ? 'isSelected(item.code)' : 'item.quantity > 0' }} ? 'bg-blue-50 dark:bg-blue-950' : ''">
                         @if ($type === 'medicines')
                             <flux:table.cell align="end" class="relative w-24 border-x p-0!">
                                 <input type="text" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?" autocomplete="off"
@@ -173,7 +193,7 @@
                         @else
                             <flux:table.cell class="w-14">
                                 <input type="checkbox" x-bind:aria-label="'Pilih ' + item.name"
-                                    x-bind:checked="item.quantity > 0"
+                                    x-bind:checked="isSelected(item.code)"
                                     x-on:change="select(item, $event.target.checked ? 1 : 0)"
                                     class="size-4 accent-blue-600"
                                 />

@@ -284,7 +284,7 @@
                 @endif
                 <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
                     @if (in_array($section, ['diagnosa', 'resep'], true))
-                        <div wire:key="cppt-catalog-search" x-show="$wire.tab === 'input'" x-cloak>
+                        <div wire:key="cppt-catalog-search" x-show="$wire.tab === 'input'" x-cloak class="flex items-center gap-1.5">
                             <flux:input type="search" maxlength="100"
                                 :aria-label="$section === 'diagnosa' ? 'Cari diagnosa' : 'Cari obat'"
                                 :placeholder="$section === 'diagnosa' ? 'Cari kode atau nama diagnosa' : 'Cari kode atau nama obat'"
@@ -292,6 +292,12 @@
                                 x-on:input="$dispatch('cppt-search-catalog', $event.target.value)"
                                 x-on:cppt-catalog-saved.window="$el.value = ''"
                                 x-on:cppt-catalog-reset.window="$el.value = ''" />
+                            @if ($section === 'diagnosa')
+                                <flux:button type="button" size="xs" icon="check"
+                                    aria-label="Pindahkan diagnosa terpilih ke atas" title="Pindahkan diagnosa terpilih ke atas"
+                                    class="text-teal-700 dark:text-teal-400"
+                                    x-on:click="$dispatch('cppt-promote-diagnoses')" />
+                            @endif
                         </div>
                     @endif
                     <div class="flex flex-wrap gap-2">
