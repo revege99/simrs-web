@@ -91,10 +91,12 @@ class PcareClient
         $date = date_create_immutable_from_format('!d-m-Y', $birth) ?: date_create_immutable_from_format('!Y-m-d', $birth);
         $active = $participant['aktif'] ?? data_get($participant, 'statusPeserta.keterangan');
         $gender = strtoupper(trim((string) ($participant['sex'] ?? $participant['jenisKelamin'] ?? $participant['jnsKelamin'] ?? '')));
+        $nik = $this->participantIdentifier($participant, ['noKTP', 'nik']);
+        $card = $this->participantIdentifier($participant, ['noKartu', 'noka']);
 
         return $this->programs($participant) + [
-            'nik' => trim((string) ($participant['noKTP'] ?? $participant['nik'] ?? ($type === 'nik' ? $number : ''))),
-            'noka' => trim((string) ($participant['noKartu'] ?? $participant['noka'] ?? ($type === 'noka' ? $number : ''))),
+            'nik' => $nik ?? ($type === 'nik' ? $number : ''),
+            'noka' => $card ?? ($type === 'noka' ? $number : ''),
             'nama' => trim((string) ($participant['nama'] ?? '')),
             'tanggal_lahir' => $date && in_array($birth, [$date->format('d-m-Y'), $date->format('Y-m-d')], true) ? $date->format('Y-m-d') : null,
             'jenis_kelamin' => match ($gender) {
@@ -107,6 +109,21 @@ class PcareClient
             'fktp_nama' => (string) (data_get($participant, 'kdProviderPst.nmProvider') ?? data_get($participant, 'providerPst.nmProvider') ?? data_get($participant, 'faskes.nmProvider') ?? ''),
             'aktif' => in_array(strtolower(trim((string) $active)), ['1', 'true', 'aktif', 'active'], true),
         ];
+    }
+
+    private function participantIdentifier(array $participant, array $fields): ?string
+    {
+        foreach ($fields as $field) {
+            $value = $participant[$field] ?? null;
+            if (is_string($value) || is_int($value)) {
+                $value = trim((string) $value);
+                if ($value !== '' && $value !== '-') {
+                    return $value;
+                }
+            }
+        }
+
+        return null;
     }
 
     public function bridgingParticipant(string $number): ?array

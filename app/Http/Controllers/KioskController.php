@@ -47,7 +47,10 @@ class KioskController extends Controller
             return $this->error('Layanan PCare belum dapat diakses. Silakan hubungi petugas.', 503);
         }
 
-        if ($participant === null || $participant[$data['jenis']] !== $data['nomor']
+        if ($participant === null) {
+            return $this->error('Data peserta tidak ditemukan di PCare.');
+        }
+        if ($participant[$data['jenis']] !== $data['nomor']
             || ! preg_match('/^\d{13}$/D', $participant['noka']) || blank($participant['nama'])) {
             return $this->error('Nomor identitas tidak cocok.');
         }

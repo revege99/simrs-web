@@ -1,5 +1,6 @@
 <?php
 
+use App\Actions\BpjsResponseDecoder;
 use App\Actions\KioskPatients;
 use App\Actions\PcareClient;
 use App\Models\User;
@@ -112,6 +113,32 @@ test('kiosk requests stay under the Apache installation path', function (): void
         ->assertSee(str_replace('/', '\\/', $prefix.'/anjungan/antrean'), escape: false);
     $this->withServerVariables($server)->postJson('http://localhost'.$prefix.'/anjungan/cek-peserta', ['nomor' => '123'])
         ->assertUnprocessable();
+    $this->get('http://localhost'.$prefix.'/anjungan/cek-peserta')
+        ->assertRedirect('http://localhost'.$prefix.'/anjungan');
+});
+
+test('kiosk uses the searched NIK when PCare omits it but rejects a different NIK', function (): void {
+    app()->forgetInstance(PcareClient::class);
+    $nik = '1111111111111111';
+    $participant = [
+        'noKartu' => '0000000000001', 'nama' => 'Peserta Uji',
+        'tglLahir' => '01-01-1980', 'sex' => 'P', 'aktif' => true,
+    ];
+    Http::fake(['https://pcare.example.test/pcare-rest/peserta/nik/'.$nik => Http::response([
+        'metaData' => ['code' => 200], 'response' => 'encrypted-participant',
+    ])]);
+    $this->mock(BpjsResponseDecoder::class)->shouldReceive('decode')->times(4)->andReturn(
+        $participant + ['noKTP' => '-'],
+        $participant + ['noKTP' => '', 'nik' => $nik],
+        $participant + ['noKTP' => '2222222222222222'],
+        $participant + ['noKTP' => '', 'nik' => '2222222222222222'],
+    );
+    $input = ['mode' => 'scheduled', 'jenis' => 'nik', 'nomor' => $nik];
+
+    $this->postJson(route('kiosk.lookup'), $input)->assertOk()->assertJsonPath('rm', '000001');
+    $this->postJson(route('kiosk.lookup'), $input)->assertOk()->assertJsonPath('rm', '000001');
+    $this->postJson(route('kiosk.lookup'), $input)->assertUnprocessable()->assertJsonPath('message', 'Nomor identitas tidak cocok.');
+    $this->postJson(route('kiosk.lookup'), $input)->assertUnprocessable()->assertJsonPath('message', 'Nomor identitas tidak cocok.');
 });
 
 test('online registration posts once before saving the Khanza visit and reuses the receipt after reverification', function (): void {

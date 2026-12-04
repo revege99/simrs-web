@@ -26,6 +26,7 @@ Route::get('display/antrean/data', function (CallOutpatientQueue $queue): JsonRe
 
 Route::prefix('anjungan')->name('kiosk.')->group(function (): void {
     Route::get('/', [KioskController::class, 'index'])->name('index');
+    Route::get('cek-peserta', fn (): RedirectResponse => to_route('kiosk.index'));
     Route::post('cek-peserta', [KioskController::class, 'lookup'])->middleware('throttle:8,1,kiosk-lookup')->block(45, 6)->name('lookup');
     Route::post('pilihan', [KioskController::class, 'selection'])->middleware('throttle:10,1,kiosk-selection')->block(45, 6)->name('selection');
     Route::post('pasien/persiapan', [KioskController::class, 'preparePatient'])->middleware('throttle:10,1,kiosk-rm')->block(45, 6)->name('patient.prepare');
