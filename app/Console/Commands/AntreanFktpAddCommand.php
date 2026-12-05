@@ -9,7 +9,7 @@ class AntreanFktpAddCommand extends BpjsWorkerCommand
     protected $signature = 'service:antrean-fktp-add
         {--once : Jalankan satu kali scan}
         {--check : Periksa konfigurasi dan tabel tanpa mengirim data}
-        {--interval=5 : Jeda scan dalam detik}';
+        {--interval=1 : Jeda scan dalam detik}';
 
     protected $description = 'Kirim Add Antrean FKTP ke BPJS';
 

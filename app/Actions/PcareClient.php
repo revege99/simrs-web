@@ -2,18 +2,91 @@
 
 namespace App\Actions;
 
-use App\Support\BridgingLogDetail;
+use App\Support\BpjsRequestLog;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
-use Throwable;
 
 class PcareClient
 {
+    public function icareHistory(string $card, string $username, string $password): ?string
+    {
+        $started = hrtime(true);
+        $url = 'https://apijkn.bpjs-kesehatan.go.id/wsihs/api/pcare/validate';
+        $payload = ['param' => $card];
+        $log = [
+            'reference' => (string) Str::uuid(), 'user_id' => auth()->id(), 'client_ip' => request()->ip(),
+            'service' => 'PCare', 'operation' => 'CPPT Cek iCare', 'method' => 'POST', 'url' => $url,
+        ];
+        $outcome = 'configuration_error';
+
+        try {
+            $settings = $this->configuration(['username' => $username, 'password' => $password]);
+            if ($settings === null) {
+                return null;
+            }
+
+            $timestamp = (string) now()->timestamp;
+            $headers = $this->headers($settings, $timestamp);
+            $response = BpjsRequestLog::send($log, $headers, $payload, timeout: 15);
+            $metadata = $response->json('metaData') ?? $response->json('metadata');
+            $code = (int) ($metadata['code'] ?? 0);
+            $outcome = $response->successful() ? 'bpjs_error' : 'http_error';
+            if (! $response->successful() || $code !== 200) {
+                $message = $response->json('response.0.message') ?? $response->json('response.message') ?? ($metadata['message'] ?? null);
+                $message = is_string($message) ? Str::squish(strip_tags($message)) : '';
+                if ($message !== '') {
+                    throw ValidationException::withMessages(['icare' => Str::limit($message, 250)]);
+                }
+
+                return null;
+            }
+
+            $outcome = 'decode_error';
+            $result = app(BpjsResponseDecoder::class)->decode($response->json('response'), $settings['consumer_id'].$settings['secret_key'].$timestamp);
+            $historyUrl = $result['url'] ?? null;
+            $outcome = 'invalid_url';
+            if (! is_string($historyUrl) || ! $this->isIcareHistoryUrl($historyUrl)) {
+                return null;
+            }
+
+            $outcome = 'success';
+
+            return $historyUrl;
+        } catch (ConnectionException) {
+            $outcome = 'connection_error';
+
+            return null;
+        } catch (DecryptException|RuntimeException) {
+            return null;
+        } finally {
+            $log['outcome'] = $outcome;
+            BpjsRequestLog::store($log, $started);
+        }
+    }
+
+    private function isIcareHistoryUrl(string $url): bool
+    {
+        if (preg_match('/[\x00-\x20\x7f]/', $url) || str_contains($url, '\\')) {
+            return false;
+        }
+
+        $parts = parse_url($url);
+        if (($parts['scheme'] ?? null) !== 'https' || strtolower($parts['host'] ?? '') !== 'mobile-faskes.bpjs-kesehatan.go.id'
+            || ($parts['port'] ?? 443) !== 443 || isset($parts['user']) || isset($parts['pass']) || isset($parts['fragment'])
+            || strcasecmp($parts['path'] ?? '', '/IHS/historyfaskes') !== 0) {
+            return false;
+        }
+
+        parse_str($parts['query'] ?? '', $query);
+
+        return is_string($query['token'] ?? null) && filled($query['token']);
+    }
+
     public function participant(string $type, string $number, int $userId, ?string $clientIp): array
     {
         $path = $type === 'nik' ? 'peserta/nik/' : 'peserta/';
@@ -24,8 +97,7 @@ class PcareClient
             'reference' => $reference, 'user_id' => $userId, 'client_ip' => $clientIp,
             'service' => 'PCare', 'operation' => 'Cek Peserta', 'method' => 'GET',
             'url' => '{base-url}/'.$path.'{nomor}',
-            'headers' => '{}', 'response' => null,
-            'payload' => null, 'http_status' => null, 'bpjs_code' => null, 'outcome' => 'configuration_error',
+            'http_status' => null, 'bpjs_code' => null, 'outcome' => 'configuration_error',
         ];
         $participant = null;
 
@@ -33,16 +105,9 @@ class PcareClient
             $settings = $this->configuration();
             if ($settings !== null) {
                 $base = rtrim($settings['pcare_url'], '/');
-                $log['url'] = $base.'/'.$path.'{nomor}';
+                $log['url'] = $base.'/'.$path.rawurlencode($number);
                 $headers = $this->headers($settings, $timestamp);
-                $log['headers'] = BridgingLogDetail::seal($headers);
-                $response = Http::withHeaders($headers)
-                    ->withoutRedirecting()->connectTimeout(5)->timeout(12)
-                    ->get($base.'/'.$path.rawurlencode($number));
-                $log['http_status'] = $response->status();
-                $log['response'] = BridgingLogDetail::response($response);
-                $code = $response->json('metaData.code') ?? $response->json('metadata.code');
-                $log['bpjs_code'] = preg_match('/^[0-9]{1,3}$/', (string) (is_scalar($code) ? $code : '')) ? (int) $code : null;
+                $response = BpjsRequestLog::send($log, $headers, timeout: 12);
                 $log['outcome'] = $response->successful() ? 'bpjs_error' : 'http_error';
                 if ($response->successful() && $log['bpjs_code'] === 200) {
                     $log['outcome'] = 'decode_error';
@@ -59,9 +124,7 @@ class PcareClient
                 throw $exception;
             }
         } finally {
-            $log['duration_ms'] = (int) ((hrtime(true) - $start) / 1_000_000);
-            $log['created_at'] = now();
-            DB::table('bridging_logs')->insert($log);
+            BpjsRequestLog::store($log, $start);
         }
 
         return ['reference' => $reference, 'outcome' => $log['outcome'], 'http_status' => $log['http_status'],
@@ -77,14 +140,14 @@ class PcareClient
 
     public function prolanis(string $type, string $number): ?array
     {
-        $participant = $this->lookupParticipant($type, $number);
+        $participant = $this->lookupParticipant($type, $number, 'Sinkron Prolanis');
 
         return $participant === null ? null : $this->programs($participant);
     }
 
     public function kioskParticipant(string $type, string $number): ?array
     {
-        $participant = $this->lookupParticipant($type, $number);
+        $participant = $this->lookupParticipant($type, $number, 'Anjungan Cek Peserta');
         if ($participant === null) {
             return null;
         }
@@ -129,7 +192,7 @@ class PcareClient
 
     public function bridgingParticipant(string $number): ?array
     {
-        $participant = $this->lookupParticipant('noka', $number);
+        $participant = $this->lookupParticipant('noka', $number, 'CPPT Cek Peserta');
         $card = $participant['noKartu'] ?? null;
         if (! is_string($card) || trim($card) !== $number) {
             return null;
@@ -153,28 +216,20 @@ class PcareClient
         ];
     }
 
-    public function sendBridging(string $endpoint, array $payload, callable $trace, string $method = 'POST'): array
+    public function sendBridging(string $endpoint, array $payload, array &$log): array
     {
         $settings = $this->configuration() ?? throw new RuntimeException('Konfigurasi PCare belum lengkap.');
         $timestamp = (string) now()->timestamp;
         $headers = $this->headers($settings, $timestamp);
         $headers['Content-Type'] = 'text/plain';
         $path = $endpoint === 'kunjungan' ? 'kunjungan/V1' : $endpoint;
-        $url = $this->pcareRoot($settings['pcare_url']).'/'.$path;
-        $trace(['url' => $url, 'headers' => BridgingLogDetail::seal($headers),
-            'payload' => BridgingLogDetail::seal($payload)]);
-        $response = Http::withHeaders($headers)->withoutRedirecting()->connectTimeout(5)->timeout(30)
-            ->withBody(json_encode($payload, JSON_THROW_ON_ERROR), 'text/plain')
-            ->send($method, $url);
+        $log['url'] = $this->pcareRoot($settings['pcare_url']).'/'.$path;
+        $method = $log['method'];
+        $response = BpjsRequestLog::send($log, $headers, $payload);
         $metadata = $response->json('metaData') ?? $response->json('metadata');
         $code = (int) ($metadata['code'] ?? 0);
         $body = $response->json('response');
         $field = $endpoint === 'pendaftaran' ? 'noUrut' : 'noKunjungan';
-        $trace([
-            'http_status' => $response->status(),
-            'bpjs_code' => $code > 0 && $code < 1000 ? $code : null,
-            'response' => BridgingLogDetail::response($response),
-        ]);
         if ($response->successful() && $code === 201 && is_string($body)) {
             $body = app(BpjsResponseDecoder::class)->decode($body, $settings['consumer_id'].$settings['secret_key'].$timestamp);
         }
@@ -235,7 +290,7 @@ class PcareClient
         $identifiers = [];
         $limit = 100;
         for ($offset = 0; $offset < 2000; $offset += $limit) {
-            $page = $this->getEncryptedReference('pendaftaran/tglDaftar/'.rawurlencode($date).'/'.$offset.'/'.$limit);
+            $page = $this->getEncryptedReference('pendaftaran/tglDaftar/'.rawurlencode($date).'/'.$offset.'/'.$limit, operation: 'Cari Pendaftaran PCare');
             $rows = $page['list'] ?? [];
             if (! is_array($rows)) {
                 return null;
@@ -280,14 +335,14 @@ class PcareClient
 
         $url = $this->pcareRoot($settings['pcare_url']).'/pendaftaran';
         $started = hrtime(true);
-        $response = null;
-        $code = 0;
+        $log = [
+            'reference' => (string) Str::uuid(), 'user_id' => null, 'client_ip' => request()->ip(),
+            'service' => 'PCare', 'operation' => 'Anjungan Kunjungan Online', 'method' => 'POST', 'url' => $url,
+        ];
         $outcome = 'uncertain';
 
         try {
-            $response = Http::withHeaders($headers)->withoutRedirecting()->connectTimeout(5)->timeout(30)
-                ->withBody(json_encode($payload, JSON_THROW_ON_ERROR), 'text/plain')
-                ->post($url);
+            $response = BpjsRequestLog::send($log, $headers, $payload);
 
             $metadata = $response->json('metaData') ?? $response->json('metadata');
             $code = (int) ($metadata['code'] ?? 0);
@@ -301,19 +356,8 @@ class PcareClient
         } catch (ConnectionException) {
             $outcome = 'connection_error';
         } finally {
-            $duration = (int) ((hrtime(true) - $started) / 1_000_000);
-            try {
-                DB::table('bridging_logs')->insert([
-                    'reference' => (string) Str::uuid(), 'user_id' => null, 'client_ip' => request()->ip(),
-                    'service' => 'PCare', 'operation' => 'Anjungan Kunjungan Online', 'method' => 'POST', 'url' => $url,
-                    'headers' => BridgingLogDetail::seal($headers), 'payload' => BridgingLogDetail::seal($payload),
-                    'response' => $response === null ? null : BridgingLogDetail::response($response),
-                    'http_status' => $response?->status(), 'bpjs_code' => $code > 0 && $code < 1000 ? $code : null,
-                    'outcome' => $outcome, 'duration_ms' => $duration, 'created_at' => now(),
-                ]);
-            } catch (Throwable) {
-                // A logging failure must not overwrite the outcome of the PCare operation.
-            }
+            $log['outcome'] = $outcome;
+            BpjsRequestLog::store($log, $started);
         }
 
         return match ($outcome) {
@@ -323,9 +367,9 @@ class PcareClient
         };
     }
 
-    private function lookupParticipant(string $type, string $number): ?array
+    private function lookupParticipant(string $type, string $number, string $operation): ?array
     {
-        return $this->getEncryptedReference('peserta/'.$type.'/'.rawurlencode($number));
+        return $this->getEncryptedReference('peserta/'.$type.'/'.rawurlencode($number), operation: $operation);
     }
 
     public function doctorReferences(): array
@@ -389,7 +433,16 @@ class PcareClient
 
     private function namedReferences(string $path, string $codeField, string $nameField, array $additionalFields = [], string $contentType = 'application/json'): array
     {
-        $response = $this->getEncryptedReference($path, $contentType);
+        $operation = match ($codeField) {
+            'kdDokter' => 'Referensi Dokter',
+            'kdSpesialis' => 'Referensi Spesialis',
+            'kdSubSpesialis' => 'Referensi Subspesialis',
+            'kdSarana' => 'Referensi Sarana',
+            'kdStatusPulang' => 'Referensi Status Pulang',
+            'kdppk' => 'Referensi PPK Rujukan',
+            default => 'Referensi PCare',
+        };
+        $response = $this->getEncryptedReference($path, $contentType, $operation);
         if ($response === null) {
             return [];
         }
@@ -417,7 +470,7 @@ class PcareClient
         return $references;
     }
 
-    private function getEncryptedReference(string $path, string $contentType = 'application/json'): ?array
+    private function getEncryptedReference(string $path, string $contentType = 'application/json', string $operation = 'Referensi PCare'): ?array
     {
         $settings = $this->configuration();
         if ($settings === null) {
@@ -427,18 +480,34 @@ class PcareClient
         $url = $this->pcareRoot($settings['pcare_url']).'/'.$path;
         $headers = $this->headers($settings, $timestamp);
         $headers['Content-Type'] = $contentType;
-        $response = Http::withHeaders($headers)->withoutRedirecting()
-            ->connectTimeout(5)->timeout(30)->get($url);
-        $metadata = $response->json('metaData') ?? $response->json('metadata');
-        if (strtoupper(trim($response->body())) === 'NO_CONTENT'
-            || strtoupper(trim((string) ($metadata['message'] ?? ''))) === 'NO_CONTENT') {
-            return null;
-        }
-        if (! $response->successful() || (int) ($metadata['code'] ?? 0) !== 200) {
-            throw new RuntimeException('Lookup PCare gagal.');
-        }
+        $started = hrtime(true);
+        $log = [
+            'reference' => (string) Str::uuid(), 'user_id' => auth()->id(), 'client_ip' => request()->ip(),
+            'service' => 'PCare', 'operation' => $operation, 'method' => 'GET', 'url' => $url, 'outcome' => 'uncertain',
+        ];
 
-        return app(BpjsResponseDecoder::class)->decode($response->json('response'), $settings['consumer_id'].$settings['secret_key'].$timestamp);
+        try {
+            $response = BpjsRequestLog::send($log, $headers);
+            $metadata = $response->json('metaData') ?? $response->json('metadata');
+            if (strtoupper(trim($response->body())) === 'NO_CONTENT'
+                || strtoupper(trim((string) ($metadata['message'] ?? ''))) === 'NO_CONTENT') {
+                $log['outcome'] = 'no_content';
+
+                return null;
+            }
+            if (! $response->successful() || (int) ($metadata['code'] ?? 0) !== 200) {
+                $log['outcome'] = $response->successful() ? 'bpjs_error' : 'http_error';
+                throw new RuntimeException('Lookup PCare gagal.');
+            }
+
+            $log['outcome'] = 'decode_error';
+            $decoded = app(BpjsResponseDecoder::class)->decode($response->json('response'), $settings['consumer_id'].$settings['secret_key'].$timestamp);
+            $log['outcome'] = 'success';
+
+            return $decoded;
+        } finally {
+            BpjsRequestLog::store($log, $started);
+        }
     }
 
     private function programs(array $participant): array
@@ -504,11 +573,12 @@ class PcareClient
         ];
     }
 
-    private function configuration(): ?array
+    /** @param array{username: string, password: string}|null $doctorCredentials */
+    private function configuration(?array $doctorCredentials = null): ?array
     {
         $keys = ['pcare_url', 'consumer_id', 'secret_key', 'username', 'password', 'application_code', 'pcare_user_key'];
-        $settings = DB::table('bridging_settings')->whereIn('name', $keys)->pluck('encrypted_value', 'name')
-            ->map(fn (string $value): string => Crypt::decryptString($value))->all();
+        $settings = DB::table('bridging_settings')->whereIn('name', array_diff($keys, array_keys($doctorCredentials ?? [])))
+            ->pluck('encrypted_value', 'name')->map(fn (string $value): string => Crypt::decryptString($value))->all() + ($doctorCredentials ?? []);
         foreach ($keys as $key) {
             if (! filled($settings[$key] ?? null)) {
                 return null;

@@ -1,11 +1,13 @@
 <x-jakarta-clock time="examTime" running="clockRunning" class="flex h-[calc(100dvh-4rem)] min-w-0 flex-col gap-2 overflow-hidden px-[13px] pt-2 sm:px-[21px] print:h-auto print:overflow-visible">
     @php($visit = $this->visit)
     @php($fields = $this->fields)
+    @php($isBridgePage = in_array($section, ['bridging', 'icare'], true))
 
     <div class="flex min-h-0 flex-1 flex-col gap-2 md:flex-row">
         <aside class="shrink-0 overflow-x-auto rounded-[10px] border border-workspace-line bg-white p-2 md:w-44 dark:border-zinc-800 dark:bg-zinc-900 print:hidden">
             <nav aria-label="Menu CPPT" class="flex w-max min-w-full gap-1 md:w-full md:flex-col">
                 @foreach ($fields['sections'] as $key => [$label, $icon])
+                    @continue($key === 'icare' && auth()->user()->khanza_doctor_code === null)
                     <a href="{{ route('rawat-jalan.cppt', ['section' => $key, 'visit' => $visitNumber]) }}"
                         @if ($section === $key) aria-current="page" @endif
                         @class([
@@ -43,7 +45,7 @@
                             <label for="cppt-participant-number" class="whitespace-nowrap">No. Peserta</label>
                             <flux:input id="cppt-participant-number" :value="$visit->no_peserta ?? ''" class="w-32!" readonly />
                         </div>
-                    @else
+                    @elseif (! $isBridgePage)
                     <div class="flex flex-wrap items-center gap-2">
                         <label for="cppt-date">Tgl.</label>
                         <flux:input id="cppt-date" type="date" wire:model.live.change="examDate" class="w-[8.25rem]!" />
@@ -52,10 +54,10 @@
                     </div>
                     @endif
                 </div>
-                @if ($section !== 'bridging')
+                @unless ($isBridgePage)
                     <flux:error name="examDate" />
                     <flux:error name="examTime" />
-                @endif
+                @endunless
             </header>
 
             @if (in_array($section, ['diagnosa', 'resep'], true))
@@ -141,6 +143,8 @@
                     @endif
                 @elseif ($section === 'bridging')
                     @include('components.rawat-jalan.cppt-bridging-history')
+                @elseif ($section === 'icare')
+                    @include('components.rawat-jalan.cppt-icare')
                 @else
                     <form id="cppt-examination-form" wire:submit="{{ $editingExamination === null ? 'saveExamination' : 'updateExamination' }}"
                         class="compact-form space-y-4 print:hidden" wire:key="cppt-examination-form" x-data="cpptDictation"
@@ -278,7 +282,7 @@
                     </div>
                 @endif
             </div>
-            @if ($section !== 'bridging')
+            @unless ($isBridgePage)
             <footer aria-label="Tindakan CPPT" class="compact-form shrink-0 border-t border-workspace-line bg-white px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900 print:hidden [&_button:enabled]:cursor-pointer">
                 @if ($pendingDeletion === [])
                     <flux:error name="deletion" class="mb-2" />
@@ -336,7 +340,7 @@
                     </div>
                 </div>
             </footer>
-            @endif
+            @endunless
             @if ($section === 'resep')
                 <x-cppt-dictation-dialog heading="Dikte resep" />
             @endif

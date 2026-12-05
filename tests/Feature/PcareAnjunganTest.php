@@ -3,10 +3,13 @@
 use App\Actions\BpjsResponseDecoder;
 use App\Actions\PcareClient;
 use App\Models\User;
+use App\Support\BridgingLogDetail;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
 beforeEach(function () {
@@ -95,6 +98,38 @@ test('PCare retrieves referral facilities and providers from the configured base
     Http::assertSentCount(2);
 });
 
+test('iCare signs the FKTP POST with doctor credentials and stores its full wire details', function () {
+    $this->freezeTime();
+    $url = 'https://apijkn.bpjs-kesehatan.go.id/wsihs/api/pcare/validate';
+    $history = 'https://mobile-faskes.bpjs-kesehatan.go.id/IHS/historyfaskes?token=fixture-token';
+    DB::table('bridging_settings')->whereIn('name', ['username', 'password'])->delete();
+    Http::preventStrayRequests();
+    Http::fake([$url => Http::sequence()
+        ->push(['metaData' => ['code' => 200], 'response' => 'encrypted-history'])
+        ->push(['metaData' => ['code' => 200], 'response' => 'encrypted-history'])
+        ->push(['metaData' => ['code' => 412, 'message' => 'Peserta belum dilayani']], 412)]);
+    $this->mock(BpjsResponseDecoder::class)->shouldReceive('decode')->twice()
+        ->with('encrypted-history', '1234fixture-secret'.now()->timestamp)
+        ->andReturn(['url' => $history], ['url' => 'https://mobile-faskes.bpjs-kesehatan.go.id.example.test/IHS/historyfaskes?token=fixture']);
+
+    $client = app(PcareClient::class);
+    expect($client->icareHistory('0000000000001', 'doctor', 'doctor-password'))->toBe($history)
+        ->and($client->icareHistory('0000000000001', 'doctor', 'doctor-password'))->toBeNull();
+    expect(fn () => $client->icareHistory('0000000000001', 'doctor', 'doctor-password'))
+        ->toThrow(ValidationException::class, 'Peserta belum dilayani');
+    Http::assertSent(fn (Request $request): bool => $request->method() === 'POST' && $request->url() === $url
+        && $request->data() === ['param' => '0000000000001']
+        && $request->hasHeader('X-authorization', 'Basic '.base64_encode('doctor:doctor-password:095'))
+        && $request->hasHeader('user_key', 'fixture-key'));
+
+    $entry = DB::table('bridging_logs')->where('operation', 'CPPT Cek iCare')->where('outcome', 'success')->first();
+    $loggedHeaders = json_decode(BridgingLogDetail::display($entry->headers, ''), true);
+    expect($loggedHeaders['X-authorization'])->toBe('Basic '.base64_encode('doctor:doctor-password:095'))
+        ->and($loggedHeaders['user_key'])->toBe('fixture-key')
+        ->and(BridgingLogDetail::display($entry->response, ''))->toContain('encrypted-history');
+    $this->assertDatabaseHas('bridging_logs', ['operation' => 'CPPT Cek iCare', 'outcome' => 'invalid_url', 'bpjs_code' => 200]);
+});
+
 test('PCare requests discharge statuses for the selected care type', function (bool $inpatient, string $parameter) {
     $this->freezeTime();
     $url = 'https://pcare.example.test/pcare-rest/statuspulang/rawatInap/'.$parameter;
@@ -164,10 +199,23 @@ test('anjungan opens in a new tab, signs a card lookup and decrypts compressed p
 
     $log = DB::table('bridging_logs')->where('reference', $page->get('result')['reference'])->first();
     expect($log->user_id)->toBe($user->id)
-        ->and($log->url)->toBe('https://pcare.example.test/rest/peserta/{nomor}')
+        ->and($log->url)->toBe('https://pcare.example.test/rest/peserta/0000000000001')
         ->and($log->payload)->toBeNull()
         ->and($log->headers)->not->toContain('fixture', '0000000000001', '1234');
     $this->get(route('menu.show', 'log-bridging'))->assertOk()->assertSee($log->reference)->assertDontSee('Peserta Uji');
+});
+
+test('a failed BPJS connection logs the attempted reference request once', function () {
+    $url = 'https://pcare.example.test/pcare-rest/spesialis/sarana';
+    Http::fake([$url => Http::failedConnection()]);
+
+    expect(fn () => app(PcareClient::class)->facilityReferences())->toThrow(ConnectionException::class);
+
+    $this->assertDatabaseCount('bridging_logs', 1);
+    $this->assertDatabaseHas('bridging_logs', [
+        'url' => $url, 'operation' => 'Referensi Sarana', 'method' => 'GET', 'outcome' => 'connection_error',
+        'http_status' => null, 'response' => null,
+    ]);
 });
 
 test('NIK lookup uses its own endpoint and logs failure without leaking upstream messages', function () {
@@ -180,7 +228,8 @@ test('NIK lookup uses its own endpoint and logs failure without leaking upstream
 
     Http::assertSentCount(1);
     Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/peserta/nik/0000000000000001'));
-    $this->assertDatabaseHas('bridging_logs', ['http_status' => 404, 'bpjs_code' => 404, 'outcome' => 'http_error']);
+    $this->assertDatabaseHas('bridging_logs', ['http_status' => 404, 'bpjs_code' => 404, 'outcome' => 'http_error',
+        'url' => 'https://pcare.example.test/rest/peserta/nik/0000000000000001']);
     $this->get(route('menu.show', 'log-bridging'))->assertSee('Siapkan untuk Postman')->assertSee('upstream-sensitive');
     $entry = DB::table('bridging_logs')->first();
     $this->freezeTime();

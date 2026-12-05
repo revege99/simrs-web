@@ -27,7 +27,7 @@ return [
         'referensi-dokter-pcare' => ['label' => 'Referensi Dokter PCare', 'icon' => 'identification', 'icon_asset' => 'pcare-logo.png', 'permission' => 'pcare_cek_dokter'],
         'referensi-subspesialis-pcare' => ['label' => 'Referensi Subspesialis PCare', 'icon' => 'identification', 'icon_asset' => 'pcare-logo.png', 'permission' => 'pcare_cek_subspesialis'],
         'anjungan' => ['label' => 'Anjungan', 'icon' => 'computer-desktop', 'permission' => 'pcare_cek_kartu', 'new_tab' => true],
-        'monitoring' => ['label' => 'Monitoring', 'icon' => 'presentation-chart-bar', 'permission' => null, 'placeholder' => true],
+        'monitoring' => ['label' => 'Monitoring Bridging PCare', 'icon' => 'presentation-chart-bar', 'permission' => null],
         'rekap-obat' => ['label' => 'Rekap Obat', 'icon' => 'chart-bar', 'permission' => 'rekap_obat_poli'],
         'rekap-pasien' => ['label' => 'Rekap Pasien', 'icon' => 'chart-bar', 'permission' => 'rekap_kunjungan'],
         'base-url-bridging' => ['label' => 'Base URL Bridging', 'icon' => 'link', 'permission' => null],

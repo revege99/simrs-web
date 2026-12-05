@@ -1,4 +1,4 @@
-@props(['options', 'label'])
+@props(['options', 'label', 'payers' => null])
 
 <form wire:submit="applyVisitFilters" aria-label="{{ $label }}" class="compact-form flex flex-wrap items-center gap-2" novalidate>
     <div class="w-44 max-w-full">
@@ -32,5 +32,16 @@
             @endforeach
         </flux:select>
     </div>
+    @if ($payers !== null)
+        <div class="flex items-center gap-2">
+            <label for="visit-filter-payer" class="text-compact-table font-[550]">Penjab</label>
+            <flux:select id="visit-filter-payer" wire:model="filterPayerCode" class="w-36!">
+                <flux:select.option value="">Semua penjab</flux:select.option>
+                @foreach ($payers as $code => $name)
+                    <flux:select.option :value="$code" wire:key="visit-filter-payer-{{ $code }}">{{ $name }}</flux:select.option>
+                @endforeach
+            </flux:select>
+        </div>
+    @endif
     <flux:button type="submit" size="xs" icon="check" aria-label="Cari" title="Cari" class="size-[30px]! enabled:cursor-pointer" />
 </form>

@@ -78,7 +78,8 @@ test('antrean uses the existing mapping and sends once while keeping only a comp
         && $request['nomorantrean'] === 'SN-052' && $request['angkaantrean'] === 52);
     $this->assertDatabaseCount('antrean_terkirim_bpjs', 1, 'khanza');
     $this->assertDatabaseHas('antrean_terkirim_bpjs', ['worker_state' => 'accepted', 'worker_attempts' => 1, 'status_code' => 200, 'response' => null], 'khanza');
-    $this->assertDatabaseCount('bridging_logs', 0);
+    $this->assertDatabaseCount('bridging_logs', 1);
+    $this->assertDatabaseHas('bridging_logs', ['service' => 'Antrol', 'operation' => 'Tambah Antrean', 'outcome' => 'success']);
 });
 
 test('legacy accepted and cancelled visits are not sent again', function (): void {
@@ -111,12 +112,13 @@ test('a rejected queue waits before retrying and an ambiguous result is never re
     $this->assertDatabaseHas('antrean_terkirim_bpjs', ['worker_state' => 'uncertain', 'worker_attempts' => 2, 'worker_http_status' => 502, 'response' => null], 'khanza');
 });
 
-test('prolanis looks up the card first and remembers a NO_CONTENT result without storing BPJS logs', function (): void {
+test('prolanis looks up the card first and logs the NO_CONTENT result once', function (): void {
     Http::fake(['*' => Http::response('NO_CONTENT', 404)]);
     $this->artisan('service:registrasi-prolanis-sync', ['--once' => true])->assertSuccessful();
     $this->artisan('service:registrasi-prolanis-sync', ['--once' => true])->assertSuccessful();
     Http::assertSentCount(1);
     Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/pcare-rest/peserta/noka/0001234567890'));
     $this->assertDatabaseHas('registrasi_prolanis', ['no_rawat' => '2026/11/29/000001', 'peserta_prolanis' => null, 'peserta_prb' => null], 'khanza');
-    $this->assertDatabaseCount('bridging_logs', 0);
+    $this->assertDatabaseCount('bridging_logs', 1);
+    $this->assertDatabaseHas('bridging_logs', ['service' => 'PCare', 'operation' => 'Sinkron Prolanis', 'outcome' => 'no_content', 'http_status' => 404]);
 });

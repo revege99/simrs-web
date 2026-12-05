@@ -189,6 +189,8 @@ test('PCare waiting time uses the earliest send with code 200 or 201 and limits 
     addOutpatientVisit('000003', 'Pasien Dokter Lain', 'D02');
     $db = DB::connection('khanza');
     $visit = '2026/11/26/000001';
+    $db->table('penjab')->insert(['kd_pj' => 'P02', 'png_jawab' => 'Penjamin Kedua']);
+    $db->table('reg_periksa')->where('no_rawat', '2026/11/26/000002')->update(['kd_pj' => 'P02']);
     $db->table('antrean_terkirim_bpjs')->insert([
         ['no_rawat' => $visit, 'tgl_kirim' => '2026-11-26 07:10:01', 'status_code' => 400],
         ['no_rawat' => $visit, 'tgl_kirim' => '2026-11-26 07:15:02', 'status_code' => 201],
@@ -212,7 +214,38 @@ test('PCare waiting time uses the earliest send with code 200 or 201 and limits 
         ->assertSeeInOrder(['07:15:02', '07:43:22', 'Tidak Hadir', '1795653802000'])
         ->assertDontSee('07:10:01')->assertDontSee('07:18:04')->assertDontSee('07:28:07')
         ->set('filterDoctorCode', 'D02')->call('applyVisitFilters')
-        ->assertSet('filterDoctorCode', 'D01')->assertDontSee('Pasien Dokter Lain');
+        ->assertSet('filterDoctorCode', 'D01')->assertDontSee('Pasien Dokter Lain')
+        ->set('filterPayerCode', 'P02')->assertSee('Pasien Dipanggil')
+        ->call('applyVisitFilters')->assertSee('Pasien Tanpa Log')->assertDontSee('Pasien Dipanggil');
+
+    Livewire::test('menu.waktu-tunggu-pcare')->assertSet('filterPayerCode', 'P02')
+        ->assertDontSee('Pasien Dipanggil')
+        ->set('filterPayerCode', '')->call('applyVisitFilters')->assertSee('Pasien Dipanggil');
+});
+
+test('PCare monitoring reads all four stages per visit and distinguishes unavailable sources', function (): void {
+    $this->travelTo(now('Asia/Jakarta')->setDate(2026, 11, 26)->setTime(9, 0));
+    $this->actingAs(User::factory()->create(['khanza_admin' => true]));
+    addOutpatientVisit('000001', 'Pasien Monitoring', 'D01');
+    addOutpatientVisit('000002', 'Pasien Menunggu', 'D01');
+    $schema = Schema::connection('khanza');
+    $db = DB::connection('khanza');
+    foreach (['antrean_terkirim_bpjs', 'antrean_fktp_attendances', 'pcare_pendaftaran', 'pcare_rujuk_khusus'] as $table) {
+        $schema->create($table, fn (Blueprint $table) => $table->string('no_rawat'));
+        $db->table($table)->insert(['no_rawat' => '2026/11/26/000001']);
+    }
+    $db->table('antrean_terkirim_bpjs')->insert(['no_rawat' => '2026/11/26/000001']);
+
+    $this->get(route('menu.show', 'monitoring'))->assertOk()->assertSee('Monitoring Bridging PCare');
+    $page = Livewire::test('menu.waktu-tunggu-pcare', ['monitoring' => true])
+        ->assertSeeInOrder(['Ambil Antrean', 'Panggil', 'Pendaftaran', 'Pelayanan'])
+        ->assertSee('Pasien Monitoring')->assertSee('Pasien Menunggu')
+        ->assertSee('Tercatat')->assertSee('Belum')->assertSee('Tidak tersedia');
+    $visits = $page->instance()->visits()->keyBy('no_rawat');
+    expect($visits)->toHaveCount(2)
+        ->and((int) $visits['2026/11/26/000001']->pcare_served)->toBe(1)
+        ->and((int) $visits['2026/11/26/000002']->pcare_registered)->toBe(0)
+        ->and($visits['2026/11/26/000002']->pcare_served)->toBeNull();
 });
 
 test('a Khanza doctor cannot switch the outpatient list to another doctor', function () {

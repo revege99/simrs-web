@@ -423,6 +423,48 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         ->call('filterBridgingHistory')->assertHasErrors(['bridgingEndDate' => 'after_or_equal']);
 });
 
+test('CPPT opens iCare for the signed-in doctor using the scoped patient and doctor credentials', function () {
+    $visit = cpptVisit();
+    Schema::connection('khanza')->create('dokter', function (Blueprint $table): void {
+        $table->string('kd_dokter')->primary();
+        $table->string('user_key');
+        $table->string('pass_icare');
+    });
+    $db = DB::connection('khanza');
+    $db->table('dokter')->insert(['kd_dokter' => 'D01', 'user_key' => 'doctor-fixture', 'pass_icare' => 'secret-fixture']);
+    $db->table('pasien')->update(['no_peserta' => '0000000000001']);
+    foreach (['antrean_terkirim_bpjs', 'antrean_fktp_attendances'] as $table) {
+        Schema::connection('khanza')->create($table, fn (Blueprint $table) => $table->string('no_rawat'));
+    }
+    $url = 'https://mobile-faskes.bpjs-kesehatan.go.id/IHS/historyfaskes?token=fixture';
+    $pcare = $this->mock(PcareClient::class);
+    $pcare->shouldReceive('icareHistory')->once()->ordered()
+        ->with('0000000000001', 'doctor-fixture', 'secret-fixture')
+        ->andThrow(ValidationException::withMessages(['icare' => 'Peserta belum dilayani']));
+    $pcare->shouldReceive('icareHistory')->once()->ordered()
+        ->with('0000000000001', 'doctor-fixture', 'secret-fixture')->andReturn($url);
+
+    $this->actingAs(User::factory()->create(['khanza_admin' => true]));
+    Livewire::test('rawat-jalan.cppt', ['section' => 'pemeriksaan', 'visitNumber' => $visit])
+        ->assertDontSee('Cek iCare')->call('checkIcare')->assertForbidden();
+
+    $this->actingAs(User::factory()->create(['khanza_doctor_code' => 'D01', 'khanza_staff_code' => 'D01']));
+    $this->get(route('rawat-jalan.cppt', ['section' => 'icare', 'visit' => $visit]))->assertOk();
+    $page = Livewire::test('rawat-jalan.cppt', ['section' => 'icare', 'visitNumber' => $visit])
+        ->assertSeeInOrder(['No. Rawat', $visit, 'No. RM', '000001', 'Nama Pasien', 'Pasien CPPT Uji'])
+        ->assertDontSee('No. Peserta')->assertSee('Ambil antrean')->assertSee('Panggil')
+        ->assertSee('Cek Riwayat Perawatan iCare')->assertDontSee('secret-fixture')
+        ->call('checkIcare')->assertReturned(null)->assertSet('icareChecked', false);
+
+    $db->table('antrean_terkirim_bpjs')->insert(['no_rawat' => $visit]);
+    $page->call('checkIcare')->assertReturned(null);
+    $db->table('antrean_fktp_attendances')->insert(['no_rawat' => $visit]);
+    $page->call('checkIcare')->assertReturned(null)->assertDispatched('toast-show', slots: [
+        'text' => 'Peserta belum dilayani', 'heading' => 'iCare belum dapat dibuka',
+    ])
+        ->call('checkIcare')->assertReturned($url)->assertSet('icareChecked', true);
+});
+
 test('doctors cannot open CPPT for another doctor by changing the visit URL', function () {
     $visit = cpptVisit('D02');
     $doctor = User::factory()->create([

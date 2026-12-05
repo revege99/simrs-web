@@ -32,7 +32,7 @@ new class extends Component
             ->where('method', 'GET')->where('operation', 'Cek Peserta')->first(['url']);
         abort_if($entry === null, 404);
 
-        $nik = str_ends_with($entry->url, '/peserta/nik/{nomor}');
+        $nik = str_contains($entry->url, '/peserta/nik/');
         $number = trim($number);
         if (! preg_match($nik ? '/\A[0-9]{16}\z/' : '/\A[0-9]{13}\z/', $number)) {
             return ['error' => $nik ? 'Masukkan NIK 16 digit.' : 'Masukkan nomor kartu 13 digit.'];

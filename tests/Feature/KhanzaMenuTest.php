@@ -178,7 +178,7 @@ test('the Home directory and module routes follow existing Khanza permissions', 
         ->assertSee($usersUrl)
         ->assertSee(route('menu.show', 'setting'))
         ->assertSee(route('menu.show', 'monitoring'));
-    $this->get(route('menu.show', 'monitoring'))->assertSee('Halaman ini belum memiliki data.');
+    $this->get(route('menu.show', 'monitoring'))->assertOk()->assertSee('Monitoring Bridging PCare');
 });
 
 test('medicine receipt shows active items with purchase and retail units from the cached catalog', function () {

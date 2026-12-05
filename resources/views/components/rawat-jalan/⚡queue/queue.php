@@ -28,23 +28,30 @@ new class extends Component
         abort_unless(in_array($mode, ['direct', 'next', 'skipped'], true), 404);
         $this->resetValidation('queueCall');
         $this->callSelection = null;
-        $rows = ($this->visits ?? collect())->where('tgl_registrasi', now('Asia/Jakarta')->toDateString())->where('stts', '!=', 'Batal');
-        $selected = $rows->firstWhere('no_rawat', $this->selectedVisit);
-        if ($mode === 'direct' && $selected === null) {
-            $this->addError('queueCall', 'Pilih pasien dari daftar kunjungan hari ini.');
+        $signedInDoctor = auth()->user()->khanza_doctor_code;
+        $doctor = $signedInDoctor;
+        $clinic = $selected = null;
+        if ($mode !== 'next' || $signedInDoctor === null) {
+            $rows = ($this->visits ?? collect())->where('tgl_registrasi', now('Asia/Jakarta')->toDateString())->where('stts', '!=', 'Batal');
+            $selected = $rows->firstWhere('no_rawat', $this->selectedVisit);
+            if ($mode === 'direct' && $selected === null) {
+                $this->addError('queueCall', 'Pilih pasien dari daftar kunjungan hari ini.');
 
-            return;
-        }
-        $scopes = $rows->unique(fn (object $row): string => $row->kd_dokter.'|'.$row->kd_poli);
-        $scope = $selected ?? ($scopes->count() === 1 ? $scopes->first() : null);
-        if ($scope === null) {
-            $this->addError('queueCall', 'Pilih satu baris untuk menentukan antrean dokter dan poli hari ini.');
+                return;
+            }
+            $scopes = $rows->unique(fn (object $row): string => $row->kd_dokter.'|'.$row->kd_poli);
+            $scope = $selected ?? ($scopes->count() === 1 ? $scopes->first() : null);
+            if ($scope === null) {
+                $this->addError('queueCall', 'Pilih satu baris untuk menentukan antrean dokter dan poli hari ini.');
 
-            return;
+                return;
+            }
+            abort_unless($signedInDoctor === null || $signedInDoctor === $scope->kd_dokter, 403);
+            $doctor = $scope->kd_dokter;
+            $clinic = $scope->kd_poli;
         }
-        abort_unless(auth()->user()->khanza_doctor_code === null || auth()->user()->khanza_doctor_code === $scope->kd_dokter, 403);
         try {
-            $candidate = $queue->announce($mode, $scope->kd_dokter, $scope->kd_poli, $selected?->no_rawat);
+            $candidate = $queue->announce($mode, $doctor, $clinic, $selected?->no_rawat);
         } catch (QueryException) {
             Flux::toast(heading: 'Panggilan belum terkirim', text: 'Data antrean Khanza sementara tidak dapat diakses.', variant: 'danger');
 
@@ -56,7 +63,7 @@ new class extends Component
             return;
         }
         $this->callSelection = [
-            'mode' => $mode, 'doctor' => $scope->kd_dokter, 'clinic' => $scope->kd_poli, 'clinicName' => $scope->nm_poli,
+            'mode' => $mode, 'doctor' => $doctor, 'clinic' => $candidate->kd_poli, 'clinicName' => $candidate->nm_poli,
             'visit' => $candidate->no_rawat, 'number' => $candidate->no_reg, 'patient' => $candidate->nm_pasien,
         ];
         $this->modal('outpatient-queue-call')->show();
@@ -70,7 +77,7 @@ new class extends Component
             && ($call['mode'] !== 'skipped' || $status !== 'skip'), 422);
         abort_unless(auth()->user()->khanza_doctor_code === null || auth()->user()->khanza_doctor_code === $call['doctor'], 403);
         $message = $queue->handle($call['mode'], $call['doctor'], $call['clinic'], $call['visit'],
-            $status, (int) auth()->id(), request()->ip());
+            $status, (int) auth()->id(), request()->ip(), doctorWide: $call['mode'] === 'next' && auth()->user()->khanza_doctor_code !== null);
         $this->callSelection = null;
         $this->modal('outpatient-queue-call')->close();
         Flux::toast(heading: 'Pemanggilan antrean', text: $message);

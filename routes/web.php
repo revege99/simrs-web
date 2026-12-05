@@ -111,7 +111,7 @@ Route::middleware(['auth', EnsureKhanzaIdentity::class, 'verified'])->group(func
         'section' => $section,
         'visit' => $visit,
     ]))
-        ->whereIn('section', ['pemeriksaan', 'diagnosa', 'resep', 'bridging'])
+        ->whereIn('section', ['icare', 'pemeriksaan', 'diagnosa', 'resep', 'bridging'])
         ->where('visit', '[0-9]{4}/[0-9]{2}/[0-9]{2}/[0-9]{6}')
         ->name('rawat-jalan.cppt');
 });

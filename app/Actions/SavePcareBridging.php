@@ -2,6 +2,7 @@
 
 namespace App\Actions;
 
+use App\Support\BpjsRequestLog;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -400,7 +401,6 @@ class SavePcareBridging
             'reference' => $reference, 'user_id' => auth()->id(), 'client_ip' => request()->ip(), 'service' => 'PCare',
             'operation' => $method === 'PUT' ? 'CPPT edit kunjungan' : 'CPPT '.$endpoint,
             'method' => $method, 'url' => '{base-url}/'.$endpoint,
-            'headers' => '{}', 'created_at' => now(),
         ];
         $stage = ucfirst($endpoint);
 
@@ -408,9 +408,7 @@ class SavePcareBridging
         $result = [];
         $outcome = 'uncertain';
         try {
-            $result = $this->pcare->sendBridging($endpoint, $payload, function (array $trace) use (&$log): void {
-                $log = array_replace($log, $trace);
-            }, $method);
+            $result = $this->pcare->sendBridging($endpoint, $payload, $log);
             $identifier = $result['identifier'];
             if ($result['state'] === 'duplicate' && $endpoint === 'pendaftaran') {
                 $identifier = $this->pcare->findBridgingRegistration($payload['noKartu'], $payload['kdPoli'], $payload['tglDaftar']);
@@ -424,13 +422,7 @@ class SavePcareBridging
         } catch (Throwable) {
             // The remote result or the local write could not be confirmed.
         } finally {
-            try {
-                DB::table('bridging_logs')->insert($log + [
-                    'outcome' => $outcome, 'duration_ms' => (int) ((hrtime(true) - $started) / 1_000_000),
-                ]);
-            } catch (Throwable) {
-                // A logging failure must not overwrite the outcome of the PCare operation.
-            }
+            BpjsRequestLog::store($log + ['outcome' => $outcome], $started);
         }
         if ($outcome === 'rejected') {
             if (filled($result['validation_message'] ?? null)) {

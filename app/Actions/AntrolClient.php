@@ -2,13 +2,12 @@
 
 namespace App\Actions;
 
-use App\Support\BridgingLogDetail;
+use App\Support\BpjsRequestLog;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -50,8 +49,7 @@ class AntrolClient
         $log = [
             'reference' => (string) Str::uuid(), 'user_id' => $userId, 'client_ip' => $clientIp,
             'service' => 'Antrol', 'operation' => $operation, 'method' => 'GET',
-            'url' => '{base-url}'.$path, 'http_status' => null, 'bpjs_code' => null, 'payload' => null,
-            'headers' => '{}', 'response' => null,
+            'url' => '{base-url}'.$path, 'http_status' => null, 'bpjs_code' => null,
             'outcome' => 'configuration_error',
         ];
         $rows = [];
@@ -66,13 +64,7 @@ class AntrolClient
                     'x-signature' => base64_encode(hash_hmac('sha256', $settings['consumer_id'].'&'.$timestamp, $settings['secret_key'], true)),
                     'user_key' => $settings['antrol_user_key'],
                 ];
-                $log['headers'] = BridgingLogDetail::seal($headers);
-                $response = Http::withHeaders($headers)->withoutRedirecting()->connectTimeout(5)->timeout(12)->get($log['url']);
-
-                $log['http_status'] = $response->status();
-                $log['response'] = BridgingLogDetail::response($response);
-                $code = $response->json('metadata.code') ?? $response->json('metaData.code');
-                $log['bpjs_code'] = preg_match('/^[0-9]{1,3}$/', (string) (is_scalar($code) ? $code : '')) ? (int) $code : null;
+                $response = BpjsRequestLog::send($log, $headers, timeout: 12);
                 $log['outcome'] = $response->successful() ? 'bpjs_error' : 'http_error';
                 if ($response->successful() && in_array($log['bpjs_code'], [1, 200], true)) {
                     $log['outcome'] = 'decode_error';
@@ -93,9 +85,7 @@ class AntrolClient
                 throw $exception;
             }
         } finally {
-            $log['duration_ms'] = (int) ((hrtime(true) - $start) / 1_000_000);
-            $log['created_at'] = now();
-            DB::table('bridging_logs')->insert($log);
+            BpjsRequestLog::store($log, $start);
         }
 
         return ['rows' => $rows, 'reference' => $log['reference'], 'outcome' => $log['outcome'],
@@ -117,8 +107,7 @@ class AntrolClient
             'reference' => (string) Str::uuid(), 'user_id' => $userId, 'client_ip' => $clientIp,
             'service' => 'Antrol', 'operation' => 'Panggil Antrean', 'method' => 'POST',
             'url' => '{base-url}/antrean/panggil',
-            'headers' => '{}', 'payload' => BridgingLogDetail::seal($payload),
-            'response' => null, 'http_status' => null, 'bpjs_code' => null, 'outcome' => 'configuration_error',
+            'payload' => $payload, 'http_status' => null, 'bpjs_code' => null, 'outcome' => 'configuration_error',
         ];
         $message = 'Konfigurasi Antrol belum lengkap.';
         try {
@@ -133,9 +122,7 @@ class AntrolClient
                     'user_key' => $settings['antrol_user_key'],
                     'Content-Type' => 'application/json',
                 ];
-                $log['headers'] = BridgingLogDetail::seal($headers);
-                $response = Http::withHeaders($headers)->withoutRedirecting()->connectTimeout(5)->timeout(12)->post($log['url'], $payload);
-                $log['http_status'] = $response->status();
+                $response = BpjsRequestLog::send($log, $headers, $payload, timeout: 12);
                 $metadata = $response->json('metadata') ?? $response->json('metaData') ?? [];
                 $code = filter_var($metadata['code'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 999]]);
                 $log['bpjs_code'] = $code === false ? null : $code;
@@ -152,7 +139,6 @@ class AntrolClient
                     'uncertain' => 'Respons Antrol belum dapat dipastikan.',
                     default => 'Antrol menolak pengiriman.',
                 };
-                $log['response'] = BridgingLogDetail::response($response);
             }
         } catch (DecryptException) {
             $message = 'Kredensial Antrol belum dapat dibaca.';
@@ -160,9 +146,7 @@ class AntrolClient
             $log['outcome'] = 'uncertain';
             $message = 'Koneksi Antrol terputus. Hasil pengiriman belum pasti.';
         } finally {
-            $log['duration_ms'] = (int) ((hrtime(true) - $started) / 1_000_000);
-            $log['created_at'] = now();
-            DB::table('bridging_logs')->insert($log);
+            BpjsRequestLog::store($log, $started);
         }
 
         return ['outcome' => $log['outcome'], 'code' => $log['bpjs_code'], 'message' => $message, 'reference' => $log['reference']];
@@ -180,13 +164,32 @@ class AntrolClient
         }
         $timestamp = (string) now()->timestamp;
 
-        return Http::withHeaders([
+        $headers = [
             'X-cons-id' => $settings['consumer_id'],
             'X-timestamp' => $timestamp,
             'X-signature' => base64_encode(hash_hmac('sha256', $settings['consumer_id'].'&'.$timestamp, $settings['secret_key'], true)),
             'user_key' => $settings['antrol_user_key'],
             'X-authorization' => 'Basic '.base64_encode($settings['username'].':'.$settings['password'].':'.$settings['application_code']),
-        ])->acceptJson()->withoutRedirecting()->connectTimeout(5)->timeout(60)->post($url, $payload);
+            'Accept' => 'application/json', 'Content-Type' => 'application/json',
+        ];
+        $started = hrtime(true);
+        $log = [
+            'reference' => (string) Str::uuid(), 'user_id' => auth()->id(), 'client_ip' => request()->ip(),
+            'service' => 'Antrol', 'operation' => 'Tambah Antrean', 'method' => 'POST', 'url' => $url, 'outcome' => 'uncertain',
+        ];
+
+        try {
+            $response = BpjsRequestLog::send($log, $headers, $payload, timeout: 60);
+            $log['outcome'] = match (true) {
+                $response->successful() && in_array($log['bpjs_code'], [200, 201], true) => 'success',
+                ! $response->successful() => 'http_error',
+                default => 'bpjs_error',
+            };
+
+            return $response;
+        } finally {
+            BpjsRequestLog::store($log, $started);
+        }
     }
 
     private function configuration(bool $forAdd = false): ?array

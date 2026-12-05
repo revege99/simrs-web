@@ -23,7 +23,7 @@ beforeEach(function () {
         'poliklinik' => ['kd_poli', 'nm_poli', 'status'],
         'penjab' => ['kd_pj', 'png_jawab'],
         'registrasi_prolanis' => ['no_rawat', 'peserta_prolanis', 'peserta_prb'],
-        'maping_poliklinik_pcare' => ['kd_poli_rs', 'kd_poli_pcare'],
+        'maping_poliklinik_pcare' => ['kd_poli_rs', 'kd_poli_pcare', 'panggil_poli'],
         'antripoli' => ['kd_dokter', 'kd_poli', 'status', 'tanggal', 'no_rawat', 'noReg'],
         'antrian_skip' => ['kd_dokter', 'tanggal', 'no_rawat', 'no_reg'],
         'outpatient_queue_calls' => ['no_rawat', 'queue_date', 'kd_dokter', 'kd_poli', 'status', 'called_at', 'bpjs_status',
@@ -44,7 +44,7 @@ beforeEach(function () {
     });
     $db->table('dokter')->insert(['kd_dokter' => 'D1', 'nm_dokter' => 'Dokter Uji', 'status' => '1']);
     $db->table('poliklinik')->insert(['kd_poli' => 'UMU', 'nm_poli' => 'Poli Umum', 'status' => '1']);
-    $db->table('maping_poliklinik_pcare')->insert(['kd_poli_rs' => 'UMU', 'kd_poli_pcare' => '001']);
+    $db->table('maping_poliklinik_pcare')->insert(['kd_poli_rs' => 'UMU', 'kd_poli_pcare' => '001', 'panggil_poli' => '1']);
     for ($number = 1; $number <= 3; $number++) {
         $db->table('pasien')->insert(['no_rkm_medis' => (string) $number, 'nm_pasien' => 'Pasien Uji '.$number, 'no_peserta' => sprintf('%013d', $number)]);
         $db->table('reg_periksa')->insert([
@@ -194,6 +194,51 @@ test('Next starts without a radio selection and follows today’s registration n
         ->call('cancelCall')
         ->set('selectedVisit', $three)
         ->call('prepareCall', 'direct')->assertSet('callSelection.visit', $three);
+});
+
+test('a signed-in doctor uses Next across clinics regardless of visible rows', function (): void {
+    config(['simrs.khanza_auth.enabled' => true]);
+    Http::fake(['https://antrol.example.test/*' => Http::response(['metadata' => ['code' => 200, 'message' => 'OK']])]);
+    $this->actingAs(User::factory()->create(['khanza_doctor_code' => 'D1']));
+    $db = DB::connection('khanza');
+    $one = '2026/11/30/000001';
+    $two = '2026/11/30/000002';
+    $three = '2026/11/30/000003';
+    $db->table('poliklinik')->insert(['kd_poli' => 'ALT', 'nm_poli' => 'Poli Lain', 'status' => '1']);
+    $db->table('maping_poliklinik_pcare')->insert(['kd_poli_rs' => 'ALT', 'kd_poli_pcare' => '002', 'panggil_poli' => '1']);
+    $db->table('reg_periksa')->where('no_rawat', $two)->update(['kd_poli' => 'ALT', 'stts' => 'Sudah']);
+    $db->table('reg_periksa')->where('no_rawat', $three)->update(['kd_dokter' => 'D2']);
+    $four = '2026/11/30/000004';
+    $db->table('reg_periksa')->insert(array_replace((array) $db->table('reg_periksa')->where('no_rawat', $two)->first(), [
+        'no_rawat' => $four, 'no_reg' => 'DR-004',
+    ]));
+    $db->table('antrean_fktp_attendances')->insert(['no_rawat' => $four, 'waktu_hadir' => now('Asia/Jakarta')]);
+
+    $page = Livewire::test('rawat-jalan.queue')->set('filterSearch', 'Tidak ada hasil')
+        ->call('prepareCall', 'next')->assertSet('callSelection.visit', $one)
+        ->call('confirmCall', 'hadir')
+        ->call('prepareCall', 'next')->assertSet('callSelection.visit', $two)->assertSet('callSelection.clinic', 'ALT')
+        ->call('confirmCall', 'hadir');
+    $this->assertDatabaseMissing('antripoli', ['no_rawat' => $one], 'khanza');
+    $this->assertDatabaseHas('antripoli', ['no_rawat' => $two, 'kd_dokter' => 'D1', 'kd_poli' => 'ALT'], 'khanza');
+    $page->call('prepareCall', 'next')->assertSet('callSelection.visit', $four)->call('confirmCall', 'hadir');
+    $this->assertDatabaseHas('antripoli', ['no_rawat' => $four, 'kd_dokter' => 'D1', 'kd_poli' => 'ALT'], 'khanza');
+    $page->call('prepareCall', 'next')->assertSet('callSelection', null);
+    Http::assertSentCount(2);
+    Http::assertSent(fn (Request $request): bool => $request['nomorkartu'] === '0000000000002' && $request['kodepoli'] === '002');
+});
+
+test('calling skips visits whose clinic mapping does not enable calls', function (): void {
+    $db = DB::connection('khanza');
+    $visit = '2026/11/30/000002';
+    $db->table('reg_periksa')->where('no_rawat', $visit)->update(['kd_poli' => 'ALT']);
+    $db->table('maping_poliklinik_pcare')->where('kd_poli_rs', 'UMU')->update(['panggil_poli' => '0']);
+    $db->table('maping_poliklinik_pcare')->insert(['kd_poli_rs' => 'ALT', 'kd_poli_pcare' => '002', 'panggil_poli' => '1']);
+
+    $queue = app(CallOutpatientQueue::class);
+    expect($queue->announce('direct', 'D1', 'UMU', '2026/11/30/000001'))->toBeNull()
+        ->and($queue->announce('next', 'D1', null, null)?->no_rawat)->toBe($visit);
+    $this->assertDatabaseCount('outpatient_queue_calls', 1, 'khanza');
 });
 
 test('the signed TV display works without login and only exposes display fields', function () {

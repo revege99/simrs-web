@@ -139,11 +139,20 @@ new class extends Component
     public array $bridgingPeriod = [];
 
     private const SECTIONS = [
+        'icare' => ['Cek iCare', 'arrow-top-right-on-square'],
         'pemeriksaan' => ['Pemeriksaan', 'clipboard-document-list'],
         'diagnosa' => ['Diagnosa', 'clipboard-document-check'],
         'resep' => ['Input Resep', 'document-plus'],
         'bridging' => ['Bridging', 'link'],
     ];
+
+    private const ANTROL_STAGES = [
+        'Ambil antrean' => ['antrean_terkirim_bpjs'],
+        'Panggil' => ['antrean_fktp_attendances'],
+    ];
+
+    #[Locked]
+    public bool $icareChecked = false;
 
     private const NOTES = [
         'keluhan' => 'Subjek',
@@ -213,6 +222,7 @@ new class extends Component
     public function mount(string $visitNumber, string $section): void
     {
         abort_unless(isset(self::SECTIONS[$section]), 404);
+        abort_if($section === 'icare' && auth()->user()->khanza_doctor_code === null, 403);
 
         $this->visitNumber = $visitNumber;
         $this->section = $section;
@@ -388,6 +398,9 @@ new class extends Component
             $query->leftJoin('poliklinik as clinics', 'clinics.kd_poli', '=', 'visits.kd_poli')
                 ->addSelect('visits.tgl_registrasi', 'patients.tgl_lahir', 'patients.no_peserta', 'patients.jk', 'clinics.nm_poli');
         }
+        if ($this->section === 'icare') {
+            $query->addSelect('patients.no_peserta');
+        }
 
         $visit = $query->first();
 
@@ -402,6 +415,47 @@ new class extends Component
             $this->prescriptionNumber = null;
             $this->resetValidation(['examDate', 'prescriptionNumber']);
         }
+    }
+
+    public function checkIcare(PcareClient $pcare): ?string
+    {
+        Gate::authorize('view-khanza-cppt');
+        abort_unless($this->section === 'icare' && auth()->user()->khanza_doctor_code !== null, 403);
+        $this->icareChecked = false;
+        if (! $this->icareReady) {
+            Flux::toast(heading: 'iCare belum dapat dibuka', text: 'Ambil antrean dan Panggil harus sudah tercatat.', variant: 'danger');
+
+            return null;
+        }
+
+        $record = $this->scopedVisit()
+            ->join('pasien as patients', 'patients.no_rkm_medis', '=', 'visits.no_rkm_medis')
+            ->join('dokter as doctor', 'doctor.kd_dokter', '=', 'visits.kd_dokter')
+            ->first(['patients.no_peserta', 'doctor.user_key', 'doctor.pass_icare']);
+        abort_if($record === null, 404);
+
+        $card = trim((string) $record->no_peserta);
+        $username = trim((string) $record->user_key);
+        $password = (string) $record->pass_icare;
+        if (! preg_match('/\A[0-9]{13}\z/', $card) || blank($username) || blank($password)) {
+            Flux::toast(heading: 'iCare belum dapat dibuka', text: 'Periksa nomor peserta JKN dan kredensial iCare dokter.', variant: 'danger');
+
+            return null;
+        }
+
+        try {
+            $url = $pcare->icareHistory($card, $username, $password);
+        } catch (ValidationException $exception) {
+            Flux::toast(heading: 'iCare belum dapat dibuka', text: $exception->validator->errors()->first(), variant: 'danger');
+
+            return null;
+        }
+        if ($url === null) {
+            Flux::toast(heading: 'iCare belum dapat dibuka', text: 'Periksa hasil permintaan di Log Bridging.', variant: 'danger');
+        }
+        $this->icareChecked = $url !== null;
+
+        return $url;
     }
 
     public function openBridgingForm(PcareClient $pcare): void
@@ -943,14 +997,27 @@ new class extends Component
         abort_unless($this->section === 'bridging', 404);
         $this->visit;
 
-        $stages = [
-            'Ambil antrean' => ['antrean_terkirim_bpjs'],
-            'Panggil' => ['antrean_fktp_attendances'],
+        $stages = self::ANTROL_STAGES + [
             'Pendaftaran' => ['pcare_pendaftaran'],
             'Pelayanan' => array_column(self::PCARE_HISTORY, 0),
         ];
 
         return array_map(fn (array $tables): ?bool => $this->hasBridgingStage($tables), $stages);
+    }
+
+    #[Computed]
+    public function icarePrerequisites(): array
+    {
+        abort_unless($this->section === 'icare' && auth()->user()->khanza_doctor_code !== null, 403);
+        $this->visit;
+
+        return array_map(fn (array $tables): ?bool => $this->hasBridgingStage($tables), self::ANTROL_STAGES);
+    }
+
+    #[Computed]
+    public function icareReady(): bool
+    {
+        return $this->icarePrerequisites === ['Ambil antrean' => true, 'Panggil' => true];
     }
 
     /** @param list<string> $tables */

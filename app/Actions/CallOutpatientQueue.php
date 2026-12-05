@@ -10,16 +10,18 @@ class CallOutpatientQueue
 {
     public function __construct(private AntrolClient $antrol) {}
 
-    public function candidate(string $mode, string $doctor, string $clinic, ?string $selected): ?object
+    public function candidate(string $mode, string $doctor, ?string $clinic, ?string $selected): ?object
     {
         $db = DB::connection('khanza');
         $today = now('Asia/Jakarta')->toDateString();
         $query = $db->table('reg_periksa as visit')
             ->join('pasien as patient', 'patient.no_rkm_medis', '=', 'visit.no_rkm_medis')
-            ->leftJoin('maping_poliklinik_pcare as mapping', 'mapping.kd_poli_rs', '=', 'visit.kd_poli')
-            ->where('visit.kd_dokter', $doctor)->where('visit.kd_poli', $clinic)
+            ->leftJoin('poliklinik as clinic', 'clinic.kd_poli', '=', 'visit.kd_poli')
+            ->join('maping_poliklinik_pcare as mapping', 'mapping.kd_poli_rs', '=', 'visit.kd_poli')
+            ->where('mapping.panggil_poli', 1)
+            ->where('visit.kd_dokter', $doctor)->when($clinic !== null, fn ($query) => $query->where('visit.kd_poli', $clinic))
             ->where('visit.tgl_registrasi', $today)->where('visit.status_lanjut', 'Ralan')->where('visit.stts', '<>', 'Batal')
-            ->select('visit.no_rawat', 'visit.no_reg', 'patient.nm_pasien', 'patient.no_peserta', 'mapping.kd_poli_pcare');
+            ->select('visit.no_rawat', 'visit.no_reg', 'visit.kd_poli', 'clinic.nm_poli', 'patient.nm_pasien', 'patient.no_peserta', 'mapping.kd_poli_pcare');
 
         if ($mode === 'direct') {
             return $query->where('visit.no_rawat', $selected)->first();
@@ -31,15 +33,13 @@ class CallOutpatientQueue
             return $query->whereIn('visit.no_rawat', $skipped)->get()
                 ->sortBy($this->queueOrder(...))->first();
         }
-        $current = $db->table('antripoli as queue')
-            ->join('reg_periksa as active', 'active.no_rawat', '=', 'queue.no_rawat')
-            ->where('queue.kd_dokter', $doctor)->where('queue.kd_poli', $clinic)->where('queue.tanggal', $today)
-            ->where('active.kd_dokter', $doctor)->where('active.kd_poli', $clinic)->where('active.tgl_registrasi', $today)
-            ->orderByDesc('queue.no_rawat')->first(['active.no_rawat', 'active.no_reg']);
+        $current = $db->table('antripoli')
+            ->where('kd_dokter', $doctor)->when($clinic !== null, fn ($query) => $query->where('kd_poli', $clinic))
+            ->where('tanggal', $today)->orderByDesc('no_rawat')->first(['no_rawat', 'noReg as no_reg']);
         $currentOrder = $current === null ? null : $this->queueOrder($current);
 
-        return $query->whereIn('visit.stts', ['Belum', 'Berkas Diterima'])
-            ->whereNotIn('visit.no_rawat', $skipped->all())
+        return $query->whereNotIn('visit.no_rawat', $skipped->all())
+            ->when($current !== null, fn ($query) => $query->where('visit.no_rawat', '<>', $current->no_rawat))
             ->get()->sortBy($this->queueOrder(...))
             ->first(fn (object $visit): bool => $currentOrder === null || $this->queueOrder($visit) > $currentOrder);
     }
@@ -52,7 +52,7 @@ class CallOutpatientQueue
         return [$hasNumber ? (int) $parts[1] : PHP_INT_MAX, (string) $visit->no_rawat];
     }
 
-    public function handle(string $mode, string $doctor, string $clinic, string $number, string $status, int $userId, ?string $ip): string
+    public function handle(string $mode, string $doctor, string $clinic, string $number, string $status, int $userId, ?string $ip, bool $doctorWide = false): string
     {
         $db = DB::connection('khanza');
         $now = now('Asia/Jakarta');
@@ -60,10 +60,11 @@ class CallOutpatientQueue
         $scope = ['kd_dokter' => $doctor, 'kd_poli' => $clinic];
         $key = ['no_rawat' => $number];
 
-        $result = $db->transaction(function () use ($db, $mode, $doctor, $clinic, $number, $status, $now, $date, $scope, $key): array {
+        $queueScope = $doctorWide ? ['kd_dokter' => $doctor] : $scope;
+        $result = $db->transaction(function () use ($db, $mode, $doctor, $clinic, $number, $status, $now, $date, $scope, $queueScope, $key, $doctorWide): array {
             $db->table('dokter')->where('kd_dokter', $doctor)->lockForUpdate()->first();
-            $visit = $this->candidate($mode, $doctor, $clinic, $number);
-            if ($visit?->no_rawat !== $number) {
+            $visit = $this->candidate($mode, $doctor, $doctorWide ? null : $clinic, $number);
+            if ($visit?->no_rawat !== $number || $visit->kd_poli !== $clinic) {
                 throw ValidationException::withMessages(['queueCall' => 'Antrean sudah berubah. Buka pilihan panggilan kembali.']);
             }
             $ledger = $db->table('outpatient_queue_calls')->where($key)->first();
@@ -93,8 +94,8 @@ class CallOutpatientQueue
             $db->table('outpatient_queue_calls')->updateOrInsert($key, $updates);
             $active = $scope + ['tanggal' => $date];
             $db->table('antripoli')->updateOrInsert($active + $key, ['noReg' => $visit->no_reg, 'status' => '0']);
-            $db->table('antripoli')->where($scope)->where('tanggal', '<', $date)->delete();
-            $db->table('antripoli')->where($active)->where('no_rawat', '<>', $number)->delete();
+            $db->table('antripoli')->where($queueScope)->where('tanggal', '<', $date)->delete();
+            $db->table('antripoli')->where($queueScope + ['tanggal' => $date])->where('no_rawat', '<>', $number)->delete();
             $db->table('antrian_skip')->where($key)->delete();
 
             return [
@@ -140,7 +141,7 @@ class CallOutpatientQueue
         return 'Display diperbarui. Antrol: '.$reply['message'];
     }
 
-    public function announce(string $mode, string $doctor, string $clinic, ?string $selected): ?object
+    public function announce(string $mode, string $doctor, ?string $clinic, ?string $selected): ?object
     {
         $db = DB::connection('khanza');
 
@@ -157,7 +158,7 @@ class CallOutpatientQueue
                 fn (bool $exists): array => [
                     'called_at' => $now->format('Y-m-d H:i:s.u'),
                 ] + ($exists ? [] : [
-                    'queue_date' => $now->toDateString(), 'kd_dokter' => $doctor, 'kd_poli' => $clinic, 'status' => 'dipanggil',
+                    'queue_date' => $now->toDateString(), 'kd_dokter' => $doctor, 'kd_poli' => $visit->kd_poli, 'status' => 'dipanggil',
                 ]),
             );
 
