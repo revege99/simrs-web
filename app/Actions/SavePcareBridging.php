@@ -364,6 +364,9 @@ class SavePcareBridging
         try {
             $this->send('kunjungan', $visit, function (string $number) use ($db, $identity, $table, $visitRow): void {
                 $db->transaction(function () use ($db, $identity, $table, $visitRow, $number): void {
+                    $db->table('reg_periksa')->where('no_rawat', $identity['no_rawat'])
+                        ->whereNotIn('stts', ['Batal', 'Sudah'])->update(['stts' => 'Sudah']);
+
                     foreach (['pcare_kunjungan_umum', 'pcare_rujuk_subspesialis', 'pcare_rujuk_khusus'] as $historyTable) {
                         $existing = $db->table($historyTable)->where('no_rawat', $identity['no_rawat'])->lockForUpdate()->value('noKunjungan');
                         if (filled($existing)) {

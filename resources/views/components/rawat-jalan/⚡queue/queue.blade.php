@@ -97,7 +97,10 @@
                             <flux:dropdown position="bottom" align="end">
                                 <flux:button type="button" size="xs" variant="ghost" icon="ellipsis-horizontal" aria-label="Aksi kunjungan {{ $visit->no_rawat }}" class="size-6! text-inherit! hover:bg-current/10! enabled:cursor-pointer" />
                                 <flux:menu>
-                                    <flux:menu.item icon="x-circle" variant="danger" disabled>Batalkan antrean BPJS</flux:menu.item>
+                                    @can('view-khanza-cppt')
+                                        <flux:menu.item icon="pencil-square" wire:click="openVisitStatus(@js($visit->no_rawat))" class="cursor-pointer">Set Status</flux:menu.item>
+                                        <flux:menu.item icon="x-circle" variant="danger" wire:click="openQueueCancellation(@js($visit->no_rawat))" class="cursor-pointer">Batalkan antrean BPJS</flux:menu.item>
+                                    @endcan
                                     <flux:menu.item icon="building-office-2" disabled>Kamar Inap</flux:menu.item>
                                 </flux:menu>
                             </flux:dropdown>
@@ -111,6 +114,45 @@
             </flux:table.rows>
         </flux:table>
     @endif
+    <flux:modal name="outpatient-cancel-antrol" class="w-full max-w-sm" aria-labelledby="outpatient-cancel-antrol-heading">
+        @if ($cancelSelection !== null)
+            <form wire:submit="confirmQueueCancellation" class="compact-form space-y-4">
+                <div>
+                    <flux:heading id="outpatient-cancel-antrol-heading">Konfirmasi pembatalan antrean BPJS</flux:heading>
+                    <flux:text class="mt-1">{{ $cancelSelection['patient'] ?? 'Pasien' }} · {{ $cancelSelection['number'] }}</flux:text>
+                </div>
+                <flux:textarea label="Alasan pembatalan" wire:model="cancellationReason" rows="2" maxlength="255" required autofocus />
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close><flux:button type="button" size="sm" class="enabled:cursor-pointer">Kembali</flux:button></flux:modal.close>
+                    <flux:button type="submit" size="sm" variant="danger" icon="x-circle" wire:loading.attr="disabled"
+                        wire:target="confirmQueueCancellation" class="enabled:cursor-pointer">Ya, batalkan antrean</flux:button>
+                </div>
+            </form>
+        @endif
+    </flux:modal>
+    <flux:modal name="outpatient-visit-status" class="w-full max-w-sm" aria-labelledby="outpatient-visit-status-heading">
+        @if ($statusSelection !== null)
+            <form wire:submit="saveVisitStatus" class="compact-form space-y-4">
+                <div>
+                    <flux:heading id="outpatient-visit-status-heading">Set Status Kunjungan</flux:heading>
+                    <flux:text class="mt-1">{{ $statusSelection['patient'] ?? 'Pasien' }} · {{ $statusSelection['number'] }}</flux:text>
+                </div>
+                <div class="rounded-md border border-workspace-line bg-workspace-stripe px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-800">
+                    Status saat ini <strong class="ms-1">{{ $statusSelection['status'] }}</strong>
+                </div>
+                <flux:select label="Status baru" wire:model.live="visitStatus" autofocus>
+                    @foreach ($this->visitStatuses as $status)
+                        <flux:select.option :value="$status">{{ $status }}</flux:select.option>
+                    @endforeach
+                </flux:select>
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close><flux:button type="button" size="sm" class="enabled:cursor-pointer">Batal</flux:button></flux:modal.close>
+                    <flux:button type="submit" size="sm" variant="primary" icon="check" :disabled="$visitStatus === $statusSelection['status']"
+                        wire:loading.attr="disabled" wire:target="saveVisitStatus" class="enabled:cursor-pointer">Simpan Status</flux:button>
+                </div>
+            </form>
+        @endif
+    </flux:modal>
     <flux:modal name="outpatient-queue-call" wire:close="cancelCall" class="w-full max-w-sm">
         @if ($callSelection !== null)
             <div class="space-y-3">

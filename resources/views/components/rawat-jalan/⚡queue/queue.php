@@ -1,11 +1,15 @@
 <?php
 
+use App\Actions\AntrolClient;
 use App\Actions\CallOutpatientQueue;
 use App\Concerns\FiltersKhanzaVisits;
 use Flux\Flux;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
@@ -21,6 +25,123 @@ new class extends Component
 
     #[Locked]
     public ?array $callSelection = null;
+
+    private const VISIT_STATUSES = ['Belum', 'Sudah', 'Batal', 'Berkas Diterima', 'Dirujuk', 'Meninggal', 'Dirawat', 'Pulang Paksa'];
+
+    #[Locked]
+    public ?array $statusSelection = null;
+
+    public string $visitStatus = '';
+
+    #[Locked]
+    public ?array $cancelSelection = null;
+
+    public string $cancellationReason = '';
+
+    public function openQueueCancellation(string $number): void
+    {
+        Gate::authorize('view-khanza-cppt');
+        $visit = $this->manageableVisit($number)->leftJoin('pasien', 'pasien.no_rkm_medis', '=', 'reg_periksa.no_rkm_medis')
+            ->first(['reg_periksa.no_rawat', 'pasien.nm_pasien']);
+        abort_if($visit === null, 404);
+
+        $this->reset('cancellationReason');
+        $this->resetValidation('cancellationReason');
+        $this->cancelSelection = ['number' => $visit->no_rawat, 'patient' => $visit->nm_pasien];
+        $this->modal('outpatient-cancel-antrol')->show();
+    }
+
+    public function confirmQueueCancellation(AntrolClient $antrol): void
+    {
+        Gate::authorize('view-khanza-cppt');
+        abort_if($this->cancelSelection === null, 422);
+        $this->cancellationReason = trim($this->cancellationReason);
+        $this->validate(['cancellationReason' => ['required', 'string', 'max:255']], attributes: ['cancellationReason' => 'alasan pembatalan']);
+
+        $visit = $this->manageableVisit($this->cancelSelection['number'])
+            ->leftJoin('pasien', 'pasien.no_rkm_medis', '=', 'reg_periksa.no_rkm_medis')
+            ->leftJoin('maping_poliklinik_pcare as mapping', 'mapping.kd_poli_rs', '=', 'reg_periksa.kd_poli')
+            ->first(['reg_periksa.tgl_registrasi', 'pasien.no_peserta', 'mapping.kd_poli_pcare']);
+        abort_if($visit === null, 404);
+
+        $card = trim((string) $visit->no_peserta);
+        $clinic = trim((string) $visit->kd_poli_pcare);
+        if (! preg_match('/\A[0-9]{13}\z/', $card) || $clinic === '') {
+            Flux::toast(heading: 'Antrean belum dibatalkan', text: 'Periksa nomor peserta dan mapping poli PCare.', variant: 'danger');
+
+            return;
+        }
+
+        $result = $antrol->cancelQueue([
+            'tanggalperiksa' => $visit->tgl_registrasi, 'kodepoli' => $clinic,
+            'nomorkartu' => $card, 'alasan' => $this->cancellationReason,
+        ], (int) auth()->id(), request()->ip());
+
+        $success = $result['outcome'] === 'success';
+        if ($success) {
+            $this->cancelSelection = null;
+            $this->modal('outpatient-cancel-antrol')->close();
+        }
+        Flux::toast(heading: $success ? 'Antrean BPJS dibatalkan' : 'Antrean belum dibatalkan',
+            text: $result['message'], variant: $success ? 'success' : 'danger');
+    }
+
+    #[Computed]
+    public function visitStatuses(): array
+    {
+        return self::VISIT_STATUSES;
+    }
+
+    public function openVisitStatus(string $number): void
+    {
+        Gate::authorize('view-khanza-cppt');
+        $visit = $this->manageableVisit($number)
+            ->leftJoin('pasien', 'pasien.no_rkm_medis', '=', 'reg_periksa.no_rkm_medis')
+            ->first(['reg_periksa.no_rawat', 'reg_periksa.stts', 'pasien.nm_pasien']);
+        abort_if($visit === null, 404);
+
+        $this->resetValidation('visitStatus');
+        $this->statusSelection = ['number' => $visit->no_rawat, 'patient' => $visit->nm_pasien, 'status' => $visit->stts];
+        $this->visitStatus = $visit->stts;
+        $this->modal('outpatient-visit-status')->show();
+    }
+
+    public function saveVisitStatus(): void
+    {
+        Gate::authorize('view-khanza-cppt');
+        abort_if($this->statusSelection === null, 422);
+        $this->validate(['visitStatus' => ['required', Rule::in(self::VISIT_STATUSES)]], attributes: ['visitStatus' => 'status kunjungan']);
+
+        $selection = $this->statusSelection;
+        try {
+            $updated = $this->visitStatus !== $selection['status'] && $this->manageableVisit($selection['number'])
+                ->where('stts', $selection['status'])->update(['stts' => $this->visitStatus]) === 1;
+        } catch (QueryException) {
+            Flux::toast(heading: 'Status belum disimpan', text: 'Khanza belum dapat memperbarui status kunjungan.', variant: 'danger');
+
+            return;
+        }
+
+        if (! $updated) {
+            $this->addError('visitStatus', 'Status tidak berubah atau sudah diperbarui. Buka kembali pilihan status.');
+
+            return;
+        }
+
+        $this->statusSelection = null;
+        unset($this->visits);
+        $this->modal('outpatient-visit-status')->close();
+        Flux::toast(heading: 'Status diperbarui', text: 'Status kunjungan sekarang '.$this->visitStatus.'.', variant: 'success');
+    }
+
+    private function manageableVisit(string $number): Builder
+    {
+        $doctor = auth()->user()->khanza_doctor_code;
+
+        return DB::connection('khanza')->table('reg_periksa')->where('reg_periksa.no_rawat', $number)
+            ->where('reg_periksa.status_lanjut', 'Ralan')
+            ->when($doctor !== null, fn (Builder $query) => $query->where('reg_periksa.kd_dokter', $doctor));
+    }
 
     public function prepareCall(string $mode, CallOutpatientQueue $queue): void
     {

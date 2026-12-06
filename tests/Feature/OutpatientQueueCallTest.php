@@ -60,6 +60,31 @@ beforeEach(function () {
     Http::preventStrayRequests();
 });
 
+test('Antrol cancellation sends only after confirmation and logs BPJS feedback', function (): void {
+    $url = 'https://antrol.example.test/antreanfktp/antrean/batal';
+    Http::fake([$url => Http::sequence()
+        ->push(['metadata' => ['code' => 400, 'message' => 'Antrean sudah dilayani']], 400)
+        ->push(['metadata' => ['code' => 200, 'message' => 'Antrean berhasil dibatalkan']])]);
+    $this->actingAs(User::factory()->create(['khanza_doctor_code' => 'D1']));
+    $visit = '2026/11/30/000001';
+    $page = Livewire::test('rawat-jalan.queue')->call('openQueueCancellation', $visit)
+        ->assertSee('Konfirmasi pembatalan antrean BPJS')->call('confirmQueueCancellation')->assertHasErrors('cancellationReason');
+    Http::assertNothingSent();
+
+    $page->set('cancellationReason', 'Perubahan jadwal dokter')->call('confirmQueueCancellation')
+        ->assertDispatched('toast-show', slots: ['text' => 'Antrean sudah dilayani', 'heading' => 'Antrean belum dibatalkan'])
+        ->assertSet('cancelSelection.number', $visit)
+        ->call('confirmQueueCancellation')->assertSet('cancelSelection', null)
+        ->assertDispatched('toast-show', slots: ['text' => 'Antrean berhasil dibatalkan', 'heading' => 'Antrean BPJS dibatalkan']);
+
+    Http::assertSentCount(2);
+    Http::assertSent(fn (Request $request): bool => $request->url() === $url && $request->method() === 'POST'
+        && $request->hasHeader('user_key', 'fixture-key') && ! $request->hasHeader('X-authorization')
+        && $request->data() === ['tanggalperiksa' => '2026-11-30', 'kodepoli' => '001', 'nomorkartu' => '0000000000001', 'alasan' => 'Perubahan jadwal dokter']);
+    $this->assertDatabaseHas('bridging_logs', ['operation' => 'Batalkan Antrean', 'outcome' => 'success', 'bpjs_code' => 200]);
+    $this->assertDatabaseHas('reg_periksa', ['no_rawat' => $visit, 'stts' => 'Belum'], 'khanza');
+});
+
 test('a missing Antrol queue can be retried and a successful status is preserved on subsequent calls', function () {
     $url = 'https://antrol.example.test/antreanfktp/antrean/panggil';
     Http::fake([$url => Http::sequence()

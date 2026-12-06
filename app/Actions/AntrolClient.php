@@ -101,20 +101,29 @@ class AntrolClient
 
     public function callQueue(array $payload, int $userId, ?string $clientIp): array
     {
+        return $this->queueOperation('panggil', 'Panggil Antrean', (string) intdiv($payload['waktu'], 1000), $payload, $userId, $clientIp);
+    }
+
+    public function cancelQueue(array $payload, int $userId, ?string $clientIp): array
+    {
+        return $this->queueOperation('batal', 'Batalkan Antrean', (string) now()->timestamp, $payload, $userId, $clientIp);
+    }
+
+    private function queueOperation(string $endpoint, string $operation, string $timestamp, array $payload, int $userId, ?string $clientIp): array
+    {
         $started = hrtime(true);
-        $timestamp = (string) intdiv($payload['waktu'], 1000);
         $log = [
             'reference' => (string) Str::uuid(), 'user_id' => $userId, 'client_ip' => $clientIp,
-            'service' => 'Antrol', 'operation' => 'Panggil Antrean', 'method' => 'POST',
-            'url' => '{base-url}/antrean/panggil',
+            'service' => 'Antrol', 'operation' => $operation, 'method' => 'POST',
+            'url' => '{base-url}/antrean/'.$endpoint,
             'payload' => $payload, 'http_status' => null, 'bpjs_code' => null, 'outcome' => 'configuration_error',
         ];
         $message = 'Konfigurasi Antrol belum lengkap.';
         try {
             $settings = $this->configuration();
             if ($settings !== null) {
-                $base = preg_replace('~/antrean/(?:add|panggil)$~i', '', rtrim($settings['antrol_url'], '/'));
-                $log['url'] = $base.'/antrean/panggil';
+                $base = preg_replace('~/antrean/(?:add|panggil|batal)$~i', '', rtrim($settings['antrol_url'], '/'));
+                $log['url'] = $base.'/antrean/'.$endpoint;
                 $headers = [
                     'x-cons-id' => $settings['consumer_id'],
                     'x-timestamp' => $timestamp,
@@ -139,6 +148,9 @@ class AntrolClient
                     'uncertain' => 'Respons Antrol belum dapat dipastikan.',
                     default => 'Antrol menolak pengiriman.',
                 };
+                if ($endpoint === 'batal' && $remoteMessage !== '') {
+                    $message = Str::limit(Str::squish(strip_tags($remoteMessage)), 250) ?: $message;
+                }
             }
         } catch (DecryptException) {
             $message = 'Kredensial Antrol belum dapat dibaca.';

@@ -63,6 +63,7 @@ class KhanzaMenu
                 'icon' => 'clock',
                 'url' => route('pcare.waiting-time'),
             ];
+            $links[] = ['label' => 'Waktu Layanan Poli', 'icon' => 'clock', 'url' => route('pcare.service-time')];
             $links[] = [
                 'label' => 'Display',
                 'icon' => 'computer-desktop',

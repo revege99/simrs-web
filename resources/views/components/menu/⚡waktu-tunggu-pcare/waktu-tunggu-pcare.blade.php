@@ -1,5 +1,5 @@
 
-@php($title = $monitoring ? 'Monitoring Bridging PCare' : 'Waktu Tunggu PCare')
+@php($title = $monitoring ? 'Monitoring Bridging PCare' : ($serviceTime ? 'Waktu Layanan Poli' : 'Waktu Tunggu PCare'))
 @php($stages = ['queue_taken' => 'Ambil Antrean', 'queue_called' => 'Panggil', 'pcare_registered' => 'Pendaftaran', 'pcare_served' => 'Pelayanan'])
 
 <section aria-label="{{ $title }}" class="visit-list-panel"
@@ -46,6 +46,11 @@
                     @foreach ($stages as $stage)
                         <flux:table.column>{{ $stage }}</flux:table.column>
                     @endforeach
+                @elseif ($serviceTime)
+                    <flux:table.column>Jam Panggil</flux:table.column>
+                    <flux:table.column>Jam Kunjungan</flux:table.column>
+                    <flux:table.column>Status Panggilan</flux:table.column>
+                    <flux:table.column>Waktu Layanan</flux:table.column>
                 @else
                 <flux:table.column>Jam Ambil Antrean</flux:table.column>
                 <flux:table.column>Jam Panggil</flux:table.column>
@@ -84,6 +89,11 @@
                                     </span>
                                 </flux:table.cell>
                             @endforeach
+                        @elseif ($serviceTime)
+                            <flux:table.cell>{{ $called ? substr($called, 11, 8) : '—' }}</flux:table.cell>
+                            <flux:table.cell>{{ $visit->served_at ? substr($visit->served_at, 11, 8) : '—' }}</flux:table.cell>
+                            <flux:table.cell>{{ $visit->waktu_hadir ? 'Hadir' : ($visit->waktu_tidak_hadir ? 'Tidak Hadir' : '—') }}</flux:table.cell>
+                            <flux:table.cell><span x-text="waitTime(@js($called), @js($visit->served_at))">—</span></flux:table.cell>
                         @else
                         <flux:table.cell>{{ $visit->taken_at ? substr($visit->taken_at, 11, 8) : '—' }}</flux:table.cell>
                         <flux:table.cell>{{ $called ? substr($called, 11, 8) : '—' }}</flux:table.cell>
@@ -94,7 +104,7 @@
                     </flux:table.row>
                 @empty
                     <flux:table.row>
-                        <flux:table.cell :colspan="$monitoring ? 9 : 10" class="py-5">Tidak ada kunjungan yang sesuai dengan filter.</flux:table.cell>
+                        <flux:table.cell :colspan="$monitoring || $serviceTime ? 9 : 10" class="py-5">Tidak ada kunjungan yang sesuai dengan filter.</flux:table.cell>
                     </flux:table.row>
                 @endforelse
             </flux:table.rows>

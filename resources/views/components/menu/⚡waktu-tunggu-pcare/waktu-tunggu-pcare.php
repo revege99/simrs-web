@@ -23,6 +23,9 @@ new class extends Component
     #[Locked]
     public bool $monitoring = false;
 
+    #[Locked]
+    public bool $serviceTime = false;
+
     private const BRIDGING_STAGES = [
         'queue_taken' => ['antrean_terkirim_bpjs'],
         'queue_called' => ['antrean_fktp_attendances'],
@@ -35,9 +38,10 @@ new class extends Component
         Gate::authorize('view-khanza-cppt');
     }
 
-    public function mount(bool $monitoring = false): void
+    public function mount(bool $monitoring = false, bool $serviceTime = false): void
     {
         $this->monitoring = $monitoring;
+        $this->serviceTime = $serviceTime;
         $this->authorizeMonitoring();
         $this->filterPayerCode = session()->get($this->visitFilterSessionKey().'.applied.filterPayerCode', '');
         $this->initializeVisitFilters(now('Asia/Jakarta')->toDateString());
@@ -87,6 +91,25 @@ new class extends Component
                 return $this->selectBridgingStages($query)->get();
             }
 
+            $query->leftJoin('antrean_fktp_attendances as attendance', 'attendance.no_rawat', '=', 'visits.no_rawat');
+            $columns = [
+                'visits.no_reg', 'visits.no_rkm_medis', 'patients.nm_pasien', 'visits.no_rawat', 'visits.tgl_registrasi',
+                'attendance.waktu_hadir', 'attendance.waktu_tidak_hadir',
+            ];
+            if ($this->serviceTime) {
+                $query->select($columns)->leftJoin('pcare_kunjungan_umum as general', 'general.no_rawat', '=', 'visits.no_rawat');
+                $timestamps = ['CASE WHEN general.status = ? THEN general.created_at END'];
+                $schema = $query->getConnection()->getSchemaBuilder();
+                foreach (['subspecialty' => 'pcare_rujuk_subspesialis', 'special' => 'pcare_rujuk_khusus'] as $alias => $table) {
+                    if ($schema->hasColumn($table, 'created_at')) {
+                        $query->leftJoin($table.' as '.$alias, $alias.'.no_rawat', '=', 'visits.no_rawat');
+                        $timestamps[] = $alias.'.created_at';
+                    }
+                }
+
+                return $query->selectRaw('COALESCE('.implode(', ', $timestamps).', NULL) as served_at', ['Terkirim'])->get();
+            }
+
             $sentQueue = DB::connection('khanza')->table('antrean_terkirim_bpjs')
                 ->whereIn('status_code', [200, 201])
                 ->groupBy('no_rawat')
@@ -94,12 +117,7 @@ new class extends Component
 
             return $query
                 ->leftJoinSub($sentQueue, 'sent', 'sent.no_rawat', '=', 'visits.no_rawat')
-                ->leftJoin('antrean_fktp_attendances as attendance', 'attendance.no_rawat', '=', 'visits.no_rawat')
-                ->get([
-                    'visits.no_reg', 'visits.no_rkm_medis', 'patients.nm_pasien', 'visits.no_rawat',
-                    'visits.tgl_registrasi', 'sent.taken_at', 'attendance.waktu_hadir',
-                    'attendance.waktu_tidak_hadir', 'attendance.waktu_payload',
-                ]);
+                ->get([...$columns, 'sent.taken_at', 'attendance.waktu_payload']);
         } catch (QueryException) {
             return null;
         }

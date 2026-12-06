@@ -170,6 +170,20 @@ test('the display menu opens the queue display in a new tab for authorized users
         ->assertSee('target="_blank" rel="noopener noreferrer"', escape: false);
 });
 
+test('a doctor can set a valid status for their own outpatient visit', function (): void {
+    $this->actingAs(User::factory()->create(['khanza_doctor_code' => 'D01']));
+    addOutpatientVisit('000001', 'Pasien Sendiri', 'D01');
+    addOutpatientVisit('000002', 'Pasien Dokter Lain', 'D02');
+
+    Livewire::test('rawat-jalan.queue')->call('openVisitStatus', '2026/11/26/000002')->assertNotFound();
+    Livewire::test('rawat-jalan.queue')->call('openVisitStatus', '2026/11/26/000001')
+        ->assertSee('Set Status Kunjungan')->assertSet('visitStatus', 'Belum')
+        ->set('visitStatus', 'Tidak Valid')->call('saveVisitStatus')->assertHasErrors('visitStatus')
+        ->set('visitStatus', 'Sudah')->call('saveVisitStatus')->assertHasNoErrors()->assertSet('statusSelection', null);
+    $this->assertDatabaseHas('reg_periksa', ['no_rawat' => '2026/11/26/000001', 'stts' => 'Sudah'], 'khanza');
+    $this->assertDatabaseHas('reg_periksa', ['no_rawat' => '2026/11/26/000002', 'stts' => 'Belum'], 'khanza');
+});
+
 test('PCare waiting time uses the earliest send with code 200 or 201 and limits doctors to their own visits', function () {
     $schema = Schema::connection('khanza');
     $schema->create('antrean_terkirim_bpjs', function (Blueprint $table): void {
@@ -221,6 +235,44 @@ test('PCare waiting time uses the earliest send with code 200 or 201 and limits 
     Livewire::test('menu.waktu-tunggu-pcare')->assertSet('filterPayerCode', 'P02')
         ->assertDontSee('Pasien Dipanggil')
         ->set('filterPayerCode', '')->call('applyVisitFilters')->assertSee('Pasien Dipanggil');
+});
+
+test('Waktu Layanan Poli uses existing PCare creation timestamps where available', function (): void {
+    $this->travelTo(now('Asia/Jakarta')->setDate(2026, 11, 26)->setTime(9, 0));
+    $this->actingAs(User::factory()->create(['khanza_admin' => true]));
+    $schema = Schema::connection('khanza');
+    $db = DB::connection('khanza');
+    $schema->create('antrean_fktp_attendances', function (Blueprint $table): void {
+        $table->string('no_rawat')->primary();
+        $table->dateTime('waktu_hadir')->nullable();
+        $table->dateTime('waktu_tidak_hadir')->nullable();
+    });
+    foreach (['pcare_kunjungan_umum', 'pcare_rujuk_subspesialis', 'pcare_rujuk_khusus'] as $index => $source) {
+        $sequence = sprintf('%06d', $index + 1);
+        $noRawat = '2026/11/26/'.$sequence;
+        addOutpatientVisit($sequence, 'Pasien Layanan '.$index, 'D01');
+        $schema->create($source, function (Blueprint $table) use ($index): void {
+            $table->string('no_rawat')->primary();
+            if ($index !== 2) {
+                $table->timestamp('created_at')->nullable();
+            }
+            if ($index === 0) {
+                $table->string('status');
+            }
+        });
+        $service = match ($index) {
+            0 => ['status' => 'Terkirim', 'created_at' => '2026-11-26 08:20:00'],
+            1 => ['created_at' => '2026-11-26 08:21:00'],
+            default => [],
+        };
+        $db->table($source)->insert(['no_rawat' => $noRawat] + $service);
+        $db->table('antrean_fktp_attendances')->insert(['no_rawat' => $noRawat, 'waktu_hadir' => '2026-11-26 08:00:00']);
+    }
+
+    $this->get(route('dashboard'))->assertOk()->assertSee('Waktu Layanan Poli');
+    $this->get(route('pcare.service-time'))->assertOk()->assertSee('Jam Kunjungan')->assertDontSee('Waktu Payload');
+    Livewire::test('menu.waktu-tunggu-pcare', ['serviceTime' => true])
+        ->assertSee('08:00:00')->assertSee('08:20:00')->assertSee('08:21:00')->assertSee('Pasien Layanan 2');
 });
 
 test('PCare monitoring reads all four stages per visit and distinguishes unavailable sources', function (): void {

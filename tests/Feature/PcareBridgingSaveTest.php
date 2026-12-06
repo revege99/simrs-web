@@ -13,6 +13,14 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 beforeEach(function () {
+    Schema::connection('khanza')->create('reg_periksa', function (Blueprint $table): void {
+        $table->string('no_rawat')->primary();
+        $table->string('stts');
+    });
+    DB::connection('khanza')->table('reg_periksa')->insert([
+        'no_rawat' => bridgingWriteContext()['identity']['no_rawat'], 'stts' => 'Belum',
+    ]);
+
     foreach ([
         'pcare_url' => 'https://pcare.example.test/pcare-rest', 'consumer_id' => '1234',
         'secret_key' => 'test-secret', 'username' => 'test-user', 'password' => 'test-password',
@@ -186,6 +194,7 @@ test('PCare records registration only and later resumes with one visit POST', fu
     $writer->submit(bridgingWriteInput(), bridgingWriteContext(), false, null, -1, '');
     $this->assertDatabaseHas('pcare_pendaftaran', ['noUrut' => 'A03', 'status' => 'Terkirim', 'lingkar_perut' => '60'], 'khanza');
     $this->assertDatabaseCount('pcare_kunjungan_umum', 0, 'khanza');
+    $this->assertDatabaseHas('reg_periksa', ['no_rawat' => bridgingWriteContext()['identity']['no_rawat'], 'stts' => 'Belum'], 'khanza');
     Http::assertSentCount(1);
 
     $writer->submit(bridgingWriteInput() + ['kode-diagnosa-2' => '', 'kode-diagnosa-3' => ' '], bridgingWriteContext(), true, null, -1, '');
@@ -202,6 +211,7 @@ test('PCare records registration only and later resumes with one visit POST', fu
             && array_key_exists('kdDiag3', $payload) && $payload['kdDiag3'] === null;
     });
     $this->assertDatabaseHas('pcare_kunjungan_umum', ['noKunjungan' => 'K-01', 'kdStatusPulang' => '3'], 'khanza');
+    $this->assertDatabaseHas('reg_periksa', ['no_rawat' => bridgingWriteContext()['identity']['no_rawat'], 'stts' => 'Sudah'], 'khanza');
 });
 
 test('PCare stores referrals only in their selected Khanza table', function (string $type, string $table, ?string $code, ?string $subspecialist) {
@@ -229,6 +239,7 @@ test('PCare stores referrals only in their selected Khanza table', function (str
     });
     $this->assertDatabaseCount('pcare_kunjungan_umum', 0, 'khanza');
     $this->assertDatabaseHas($table, ['noKunjungan' => 'K-02', 'kdPPK' => '0114R050', 'kdSubSpesialis' => $subspecialist], 'khanza');
+    $this->assertDatabaseHas('reg_periksa', ['no_rawat' => $context['identity']['no_rawat'], 'stts' => 'Sudah'], 'khanza');
 })->with([
     ['subspesialis', 'pcare_rujuk_subspesialis', null, '8'],
     ['khusus', 'pcare_rujuk_khusus', 'HDL', null],
@@ -311,6 +322,7 @@ test('PCare rejection allows a corrected visit retry without repeating registrat
 
     expect($save)->toThrow(ValidationException::class, 'suhu tidak valid');
     $this->assertDatabaseHas('pcare_pendaftaran', ['noUrut' => 'A06'], 'khanza');
+    $this->assertDatabaseHas('reg_periksa', ['no_rawat' => bridgingWriteContext()['identity']['no_rawat'], 'stts' => 'Belum'], 'khanza');
     expect($save())->toBe('Kunjungan PCare tersimpan.');
     $this->assertDatabaseHas('pcare_kunjungan_umum', ['noKunjungan' => 'K-06'], 'khanza');
     Http::assertSentCount(3);
