@@ -107,7 +107,7 @@ test('editing existing PCare history sends a PUT and updates Khanza only after a
     expect($submit)->toThrow(ValidationException::class, 'suhu tidak valid');
     $this->assertDatabaseHas($table, $historical, 'khanza');
     expect($submit())->toBe('Perubahan kunjungan PCare tersimpan.');
-    $this->assertDatabaseHas($table, array_replace($historical, ['suhu' => '36,4']), 'khanza');
+    $this->assertDatabaseHas($table, array_replace($historical, ['suhu' => '36.4']), 'khanza');
     $this->assertDatabaseCount('pcare_pendaftaran', 0, 'khanza');
     Http::assertSentCount(2);
     Http::assertSent(function (Request $request) use ($url, $historical, $referral, $specialCode): bool {
@@ -121,6 +121,7 @@ test('editing existing PCare history sends a PUT and updates Khanza only after a
         return $request->method() === 'PUT' && $request->url() === $url
             && $request->hasHeader('Content-Type', 'text/plain') && $request->hasHeader('user_key', 'test-key')
             && $data['noKunjungan'] === $historical['noKunjungan'] && $data['noKartu'] === $historical['noKartu']
+            && $data['suhu'] === '36.4'
             && ! array_key_exists('tglDaftar', $data) && ! array_key_exists('kdPoli', $data) && $routingMatches;
     });
     $loggedEdit = DB::table('bridging_logs')->where('method', 'PUT')->where('operation', 'CPPT edit kunjungan');
@@ -197,7 +198,7 @@ test('PCare records registration only and later resumes with one visit POST', fu
     $this->assertDatabaseHas('reg_periksa', ['no_rawat' => bridgingWriteContext()['identity']['no_rawat'], 'stts' => 'Belum'], 'khanza');
     Http::assertSentCount(1);
 
-    $writer->submit(bridgingWriteInput() + ['kode-diagnosa-2' => '', 'kode-diagnosa-3' => ' '], bridgingWriteContext(), true, null, -1, '');
+    $writer->submit(['suhu' => '36.6'] + bridgingWriteInput() + ['kode-diagnosa-2' => '', 'kode-diagnosa-3' => ' '], bridgingWriteContext(), true, null, -1, '');
     $writer->submit(bridgingWriteInput(), bridgingWriteContext(), true, null, -1, '');
     Http::assertSentCount(2);
     Http::assertSent(function (Request $request): bool {
@@ -206,6 +207,7 @@ test('PCare records registration only and later resumes with one visit POST', fu
         return $request->url() === 'https://pcare.example.test/pcare-rest/kunjungan/V1'
             && $request->method() === 'POST' && $request->hasHeader('Content-Type', 'text/plain')
             && $request->hasHeader('user_key', 'test-key') && $payload['tglDaftar'] === '28-11-2026'
+            && $payload['suhu'] === '36.6'
             && array_key_exists('rujukLanjut', $payload) && $payload['rujukLanjut'] === null
             && array_key_exists('kdDiag2', $payload) && $payload['kdDiag2'] === null
             && array_key_exists('kdDiag3', $payload) && $payload['kdDiag3'] === null;

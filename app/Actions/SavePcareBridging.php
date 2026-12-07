@@ -88,7 +88,7 @@ class SavePcareBridging
         foreach ($vitals as $key => $field) {
             $metrics[$key] = (float) str_replace(',', '.', (string) ($form[$field] ?? 0)) + 0;
         }
-        $temperature = str_replace('.', ',', (string) ($form['suhu'] ?? ''));
+        $temperature = str_replace(',', '.', (string) ($form['suhu'] ?? ''));
         $complaint = $context['complaint'] ?: null;
         if (mb_strlen($complaint ?? '') > 400) {
             $this->fail('Keluhan dari pemeriksaan melebihi 400 karakter. Periksa kembali catatan pemeriksaan sebelum mengirim.');
