@@ -105,9 +105,9 @@ function addRegistrationPatient(string $number, string $name): void
     ]);
 }
 
-test('staff can create and edit a general patient in the picker and confirm deletion', function () {
-    $operator = User::factory()->create();
-    config(['simrs.registration_operator_ids' => [$operator->id]]);
+test('authorized staff can create a general patient in the picker and confirm deletion', function (array $profile) {
+    $operator = User::factory()->create($profile);
+    config(['simrs.registration_operator_ids' => $profile === [] ? [$operator->id] : []]);
     $this->actingAs($operator);
     $db = DB::connection('khanza');
     $schema = $db->getSchemaBuilder();
@@ -151,6 +151,7 @@ test('staff can create and edit a general patient in the picker and confirm dele
 
     $picker = Livewire::test('registrasi.workspace')
         ->call('openPatientSearch')
+        ->assertSee('Input RM Baru')->assertSee('Hapus')
         ->call('beginPatientForm')
         ->assertStatus(200)
         ->assertNotDispatched('toast-show')
@@ -204,12 +205,16 @@ test('staff can create and edit a general patient in the picker and confirm dele
         'kabupatenpj' => 'HUMBANG HASUNDUTAN', 'kecamatanpj' => 'LINTONG NIHUTA', 'kelurahanpj' => 'SIBUNTUON',
     ], 'khanza');
 
-    $picker->call('beginPatientForm', '00-00-08')
-        ->assertSet('patientForm.nm_pasien', 'Pasien Umum Uji')
-        ->assertSee('SIBUNTUON')
-        ->set('patientForm.nm_pasien', 'Nama Diperbarui')
-        ->call('savePatient')
-        ->assertSet('patientName', 'Nama Diperbarui');
+    if ($profile === []) {
+        $picker->call('beginPatientForm', '00-00-08')
+            ->assertSet('patientForm.nm_pasien', 'Pasien Umum Uji')
+            ->assertSee('SIBUNTUON')
+            ->set('patientForm.nm_pasien', 'Nama Diperbarui')
+            ->call('savePatient')
+            ->assertSet('patientName', 'Nama Diperbarui');
+    } else {
+        Livewire::test('registrasi.workspace')->call('openPatientSearch')->call('beginPatientForm', '00-00-08')->assertForbidden();
+    }
 
     $schema->create('catatan_pasien_uji', function (Blueprint $table): void {
         $table->string('rm');
@@ -229,7 +234,11 @@ test('staff can create and edit a general patient in the picker and confirm dele
         ->call('deletePatients')
         ->assertSet('medicalRecordNumber', '');
     expect($db->table('pasien')->where('no_rkm_medis', '00-00-08')->exists())->toBeFalse();
-});
+})->with([
+    'operator' => [[]],
+    'doctor' => [['khanza_doctor_code' => 'D01']],
+    'nurse' => [['khanza_staff_code' => 'N01', 'khanza_outpatient_access' => true]],
+]);
 
 test('verified staff can search and select patients while keeping edited registration fields', function () {
     $this->actingAs(User::factory()->create());

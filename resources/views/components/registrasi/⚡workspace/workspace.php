@@ -589,7 +589,7 @@ new class extends Component
 
     public function beginPatientForm(ManageRegistrationPatients $writer, ?string $number = null): void
     {
-        Gate::authorize('manage-khanza-registration');
+        Gate::authorize($number === null ? 'create-delete-khanza-patients' : 'manage-khanza-registration');
         abort_unless($this->patientSearchOpen, 404);
         try {
             if ($this->patientFormOptions === null) {
@@ -654,7 +654,7 @@ new class extends Component
 
     public function savePatient(ManageRegistrationPatients $writer, KioskRegions $regions): void
     {
-        Gate::authorize('manage-khanza-registration');
+        Gate::authorize($this->editingPatientNumber === null ? 'create-delete-khanza-patients' : 'manage-khanza-registration');
         abort_unless($this->patientSearchOpen && $this->patientFormOpen, 404);
         $editing = $this->editingPatientNumber !== null;
         try {
@@ -722,7 +722,7 @@ new class extends Component
 
     public function confirmPatientDeletion(): void
     {
-        Gate::authorize('manage-khanza-registration');
+        Gate::authorize('create-delete-khanza-patients');
         abort_unless($this->patientSearchOpen && ! $this->patientFormOpen, 404);
         $selection = Validator::make(['records' => $this->checkedPatients], [
             'records' => ['required', 'array', 'list', 'max:100'], 'records.*' => ['required', 'string', 'max:15', 'distinct'],
@@ -742,7 +742,7 @@ new class extends Component
 
     public function deletePatients(ManageRegistrationPatients $writer): void
     {
-        Gate::authorize('manage-khanza-registration');
+        Gate::authorize('create-delete-khanza-patients');
         abort_unless($this->patientSearchOpen && $this->patientsPendingDelete !== [], 404);
         try {
             $writer->delete($this->patientsPendingDelete);

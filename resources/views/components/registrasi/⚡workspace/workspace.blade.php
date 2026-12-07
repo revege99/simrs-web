@@ -3,6 +3,7 @@
     class="flex min-h-0 min-w-0 flex-1 flex-col"
 >
     @php($canManageVisits = auth()->user()->can('manage-khanza-registration'))
+    @php($canCreateDeletePatients = auth()->user()->can('create-delete-khanza-patients'))
     @php($canOpenVisit = $canManageVisits || auth()->user()->khanza_doctor_code !== null)
     <div class="mx-[13px] flex min-h-0 flex-1 flex-col gap-2 sm:mx-[21px]">
         @include('components.registrasi.registration-form')
@@ -132,15 +133,15 @@
                 </x-action-confirmation>
             @else
             <div wire:key="registration-search-step" class="space-y-3">
-                <div class="compact-form flex flex-wrap items-center gap-2">
+                <div class="compact-form flex flex-wrap items-center gap-2 rounded-lg border border-workspace-line bg-workspace-stripe px-3 py-2 dark:border-zinc-700 dark:bg-zinc-800">
                     <flux:input id="registration-patient-search" type="search" aria-label="Cari pasien" placeholder="Ketik No. Rekam Medis atau nama"
-                        wire:model.live.debounce.300ms="patientSearch" maxlength="75" class="w-64 max-w-full" />
-                    @if ($canManageVisits)
+                        wire:model.live.debounce.300ms="patientSearch" maxlength="75" class="w-full min-w-0 sm:w-1/2" />
+                    @if ($canCreateDeletePatients)
                         <flux:button type="button" size="xs" icon="user-plus" variant="primary" wire:click="beginPatientForm"
                             class="enabled:cursor-pointer">Input RM Baru</flux:button>
                         <flux:button type="button" size="xs" icon="trash" wire:click="confirmPatientDeletion"
                             x-bind:disabled="!$wire.checkedPatients.length"
-                            class="border-rose-300! text-rose-700! enabled:cursor-pointer dark:text-rose-300!">Hapus</flux:button>
+                            class="ms-auto border-rose-300! text-rose-700! enabled:cursor-pointer dark:text-rose-300!">Hapus</flux:button>
                     @endif
                 </div>
 
@@ -148,7 +149,7 @@
                 @if ($patients !== null)
                     <flux:table :paginate="$patients" class="compact-table striped-table table-auto! [&_[data-flux-column]]:py-1 [&_[data-flux-cell]]:h-7 [&_[data-flux-cell]]:py-0.5" aria-labelledby="registration-patient-search-title">
                         <flux:table.columns>
-                            @if ($canManageVisits)
+                            @if ($canCreateDeletePatients)
                                 <flux:table.column><span class="sr-only">Pilih untuk dihapus</span></flux:table.column>
                             @endif
                             <flux:table.column>No. Rekam Medis</flux:table.column>
@@ -168,7 +169,7 @@
                                 <flux:table.row wire:key="patient-{{ $patient->no_rkm_medis }}"
                                     wire:click="selectPatient(@js($patient->no_rkm_medis))"
                                     class="cursor-pointer hover:bg-teal-50 focus-within:bg-teal-50 dark:hover:bg-teal-950 dark:focus-within:bg-teal-950">
-                                    @if ($canManageVisits)
+                                    @if ($canCreateDeletePatients)
                                         <flux:table.cell>
                                             <input type="checkbox" wire:model="checkedPatients" value="{{ $patient->no_rkm_medis }}" x-on:click.stop
                                                 aria-label="Centang pasien {{ $patient->no_rkm_medis }}" class="size-4 cursor-pointer accent-teal-700" />
@@ -197,7 +198,7 @@
                                 </flux:table.row>
                             @empty
                                 <flux:table.row>
-                                    <flux:table.cell :colspan="$canManageVisits ? 10 : 8" class="py-5">Pasien tidak ditemukan.</flux:table.cell>
+                                    <flux:table.cell :colspan="8 + (int) $canCreateDeletePatients + (int) $canManageVisits" class="py-5">Pasien tidak ditemukan.</flux:table.cell>
                                 </flux:table.row>
                             @endforelse
                         </flux:table.rows>
