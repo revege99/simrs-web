@@ -58,7 +58,8 @@ new class extends Component
         $this->cancellationReason = trim($this->cancellationReason);
         $this->validate(['cancellationReason' => ['required', 'string', 'max:255']], attributes: ['cancellationReason' => 'alasan pembatalan']);
 
-        $visit = $this->manageableVisit($this->cancelSelection['number'])
+        $number = $this->cancelSelection['number'];
+        $visit = $this->manageableVisit($number)
             ->leftJoin('pasien', 'pasien.no_rkm_medis', '=', 'reg_periksa.no_rkm_medis')
             ->leftJoin('maping_poliklinik_pcare as mapping', 'mapping.kd_poli_rs', '=', 'reg_periksa.kd_poli')
             ->first(['reg_periksa.tgl_registrasi', 'pasien.no_peserta', 'mapping.kd_poli_pcare']);
@@ -72,6 +73,13 @@ new class extends Component
             return;
         }
 
+        $db = DB::connection('khanza');
+        if (! $db->getSchemaBuilder()->hasTable('antrean_fktp_cancellations')) {
+            Flux::toast(heading: 'Antrean belum dibatalkan', text: 'Tabel pencatatan pembatalan Khanza belum tersedia.', variant: 'danger');
+
+            return;
+        }
+
         $result = $antrol->cancelQueue([
             'tanggalperiksa' => $visit->tgl_registrasi, 'kodepoli' => $clinic,
             'nomorkartu' => $card, 'alasan' => $this->cancellationReason,
@@ -81,6 +89,30 @@ new class extends Component
         if ($success) {
             $this->cancelSelection = null;
             $this->modal('outpatient-cancel-antrol')->close();
+            try {
+                $db->transaction(function () use ($db, $number): void {
+                    $visit = $this->manageableVisit($number);
+                    if ((clone $visit)->lockForUpdate()->first(['no_rawat']) === null) {
+                        throw new \RuntimeException('Kunjungan tidak tersedia saat mencatat pembatalan Antrol.');
+                    }
+
+                    $visit->update(['stts' => 'Batal']);
+                    $cancellations = $db->table('antrean_fktp_cancellations');
+                    if (! (clone $cancellations)->where('no_rawat', $number)->exists()) {
+                        $cancellations->insert([
+                            'no_rawat' => $number,
+                            'status' => 'Batal',
+                            'waktu_batal' => now('Asia/Jakarta')->toDateTimeString(),
+                        ]);
+                    }
+                });
+            } catch (QueryException | \RuntimeException $exception) {
+                report($exception);
+                Flux::toast(heading: 'Antrean BPJS dibatalkan', text: 'Khanza belum dapat menyimpan pembatalan. Periksa log bridging. Ref. '.$result['reference'], variant: 'warning');
+
+                return;
+            }
+            unset($this->visits);
         }
         Flux::toast(heading: $success ? 'Antrean BPJS dibatalkan' : 'Antrean belum dibatalkan',
             text: $result['message'], variant: $success ? 'success' : 'danger');

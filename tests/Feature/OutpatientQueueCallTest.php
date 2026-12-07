@@ -26,6 +26,7 @@ beforeEach(function () {
         'maping_poliklinik_pcare' => ['kd_poli_rs', 'kd_poli_pcare', 'panggil_poli'],
         'antripoli' => ['kd_dokter', 'kd_poli', 'status', 'tanggal', 'no_rawat', 'noReg'],
         'antrian_skip' => ['kd_dokter', 'tanggal', 'no_rawat', 'no_reg'],
+        'antrean_fktp_cancellations' => ['no_rawat', 'status', 'waktu_batal'],
         'outpatient_queue_calls' => ['no_rawat', 'queue_date', 'kd_dokter', 'kd_poli', 'status', 'called_at', 'bpjs_status',
             'bpjs_outcome', 'bpjs_code', 'bpjs_message', 'bpjs_called_at', 'bpjs_reference'],
     ] as $table => $fields) {
@@ -73,8 +74,11 @@ test('Antrol cancellation sends only after confirmation and logs BPJS feedback',
 
     $page->set('cancellationReason', 'Perubahan jadwal dokter')->call('confirmQueueCancellation')
         ->assertDispatched('toast-show', slots: ['text' => 'Antrean sudah dilayani', 'heading' => 'Antrean belum dibatalkan'])
-        ->assertSet('cancelSelection.number', $visit)
-        ->call('confirmQueueCancellation')->assertSet('cancelSelection', null)
+        ->assertSet('cancelSelection.number', $visit);
+    $this->assertDatabaseHas('reg_periksa', ['no_rawat' => $visit, 'stts' => 'Belum'], 'khanza');
+    $this->assertDatabaseMissing('antrean_fktp_cancellations', ['no_rawat' => $visit], 'khanza');
+
+    $page->call('confirmQueueCancellation')->assertSet('cancelSelection', null)
         ->assertDispatched('toast-show', slots: ['text' => 'Antrean berhasil dibatalkan', 'heading' => 'Antrean BPJS dibatalkan']);
 
     Http::assertSentCount(2);
@@ -82,7 +86,10 @@ test('Antrol cancellation sends only after confirmation and logs BPJS feedback',
         && $request->hasHeader('user_key', 'fixture-key') && ! $request->hasHeader('X-authorization')
         && $request->data() === ['tanggalperiksa' => '2026-11-30', 'kodepoli' => '001', 'nomorkartu' => '0000000000001', 'alasan' => 'Perubahan jadwal dokter']);
     $this->assertDatabaseHas('bridging_logs', ['operation' => 'Batalkan Antrean', 'outcome' => 'success', 'bpjs_code' => 200]);
-    $this->assertDatabaseHas('reg_periksa', ['no_rawat' => $visit, 'stts' => 'Belum'], 'khanza');
+    $this->assertDatabaseHas('reg_periksa', ['no_rawat' => $visit, 'stts' => 'Batal'], 'khanza');
+    $this->assertDatabaseHas('antrean_fktp_cancellations', [
+        'no_rawat' => $visit, 'status' => 'Batal', 'waktu_batal' => '2026-11-30 09:00:00',
+    ], 'khanza');
 });
 
 test('a missing Antrol queue can be retried and a successful status is preserved on subsequent calls', function () {
