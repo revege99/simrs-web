@@ -80,7 +80,8 @@ new class extends Component
                 return $this->selectBridgingStages($query)->get();
             }
 
-            $query->leftJoin('antrean_fktp_attendances as attendance', 'attendance.no_rawat', '=', 'visits.no_rawat');
+            $query->where(fn (Builder $visits) => $visits->where('visits.stts', '!=', 'Batal')->orWhereNull('visits.stts'))
+                ->leftJoin('antrean_fktp_attendances as attendance', 'attendance.no_rawat', '=', 'visits.no_rawat');
             $columns = [
                 'visits.no_reg', 'visits.no_rkm_medis', 'patients.nm_pasien', 'visits.no_rawat', 'visits.tgl_registrasi',
                 'attendance.waktu_hadir', 'attendance.waktu_tidak_hadir',

@@ -203,8 +203,10 @@ test('PCare waiting time uses the earliest send with code 200 or 201 and limits 
     addOutpatientVisit('000001', 'Pasien Dipanggil', 'D01');
     addOutpatientVisit('000002', 'Pasien Tanpa Log', 'D01');
     addOutpatientVisit('000003', 'Pasien Dokter Lain', 'D02');
+    addOutpatientVisit('000004', 'Pasien Batal Uji', 'D01');
     $db = DB::connection('khanza');
     $visit = '2026/11/26/000001';
+    $db->table('reg_periksa')->where('no_rawat', '2026/11/26/000004')->update(['stts' => 'Batal']);
     $db->table('penjab')->insert(['kd_pj' => 'P02', 'png_jawab' => 'Penjamin Kedua']);
     $db->table('reg_periksa')->where('no_rawat', '2026/11/26/000002')->update(['kd_pj' => 'P02']);
     $db->table('antrean_terkirim_bpjs')->insert([
@@ -226,6 +228,7 @@ test('PCare waiting time uses the earliest send with code 200 or 201 and limits 
     $this->get(route('pcare.waiting-time'))->assertOk();
 
     Livewire::test('menu.waktu-tunggu-pcare')
+        ->assertDontSee('Pasien Batal Uji')
         ->assertSee('Pasien Dipanggil')->assertSee('Pasien Tanpa Log')->assertDontSee('Pasien Dokter Lain')
         ->assertSeeInOrder(['07:15:02', '07:43:22', 'Tidak Hadir', '1795653802000'])
         ->assertDontSee('07:10:01')->assertDontSee('07:18:04')->assertDontSee('07:28:07')
@@ -272,8 +275,11 @@ test('Waktu Layanan Poli uses existing PCare creation timestamps where available
     }
 
     $this->get(route('dashboard'))->assertOk()->assertSee('Waktu Layanan Poli');
+    addOutpatientVisit('000004', 'Pasien Batal Uji', 'D01');
+    $db->table('reg_periksa')->where('no_rawat', '2026/11/26/000004')->update(['stts' => 'Batal']);
     $this->get(route('pcare.service-time'))->assertOk()->assertSee('Jam Kunjungan')->assertDontSee('Waktu Payload');
     Livewire::test('menu.waktu-tunggu-pcare', ['serviceTime' => true])
+        ->assertDontSee('Pasien Batal Uji')
         ->assertSee('08:00:00')->assertSee('08:20:00')->assertSee('08:21:00')->assertSee('Pasien Layanan 2');
 });
 
