@@ -3,6 +3,7 @@
     class="flex min-h-0 min-w-0 flex-1 flex-col"
 >
     @php($canManageVisits = auth()->user()->can('manage-khanza-registration'))
+    @php($canOpenVisit = $canManageVisits || auth()->user()->khanza_doctor_code !== null)
     <div class="mx-[13px] flex min-h-0 flex-1 flex-col gap-2 sm:mx-[21px]">
         @include('components.registrasi.registration-form')
         <section aria-label="Pasien terdaftar" class="visit-list-panel">
@@ -36,8 +37,8 @@
                     <flux:table.rows>
                         @forelse ($visits as $visit)
                             <flux:table.row wire:key="visit-{{ $visit->no_rawat }}"
-                                x-on:click="@js($canManageVisits) && !$event.target.closest('[data-registration-row-actions]') && $wire.openVisitEdit(@js($visit->no_rawat))"
-                                :class="$canManageVisits ? 'cursor-pointer hover:bg-teal-50 focus-within:bg-teal-50 dark:hover:bg-teal-950 dark:focus-within:bg-teal-950' : null">
+                                x-on:click="@js($canOpenVisit) && !$event.target.closest('[data-registration-row-actions]') && $wire.openVisitEdit(@js($visit->no_rawat))"
+                                :class="$canOpenVisit ? 'cursor-pointer hover:bg-teal-50 focus-within:bg-teal-50 dark:hover:bg-teal-950 dark:focus-within:bg-teal-950' : null">
                                 @if ($canManageVisits)
                                     <flux:table.cell data-registration-row-actions>
                                         <input type="checkbox" wire:model="selectedVisits" value="{{ $visit->no_rawat }}" x-on:click.stop
@@ -50,8 +51,8 @@
                                 <flux:table.cell>{{ $visit->jam_reg ?? '—' }}</flux:table.cell>
                                 <flux:table.cell>{{ $visit->no_rkm_medis ?? '—' }}</flux:table.cell>
                                 <flux:table.cell>
-                                    @if ($canManageVisits)
-                                        <button type="button" aria-label="Edit registrasi {{ $visit->no_rawat }}"
+                                    @if ($canOpenVisit)
+                                        <button type="button" aria-label="{{ $canManageVisits ? 'Edit' : 'Lihat' }} registrasi {{ $visit->no_rawat }}"
                                             class="cursor-pointer text-start font-[550] text-workspace-heading focus-visible:outline-2 focus-visible:outline-teal-600 dark:text-slate-200">{{ $visit->nm_pasien ?? '—' }}</button>
                                     @else
                                         <span class="font-[550] text-workspace-heading dark:text-slate-200">{{ $visit->nm_pasien ?? '—' }}</span>
@@ -100,7 +101,7 @@
         @endif
         @if ($editingVisitNumber !== null)
             <flux:button type="button" size="xs" wire:click="openRegistration"
-                class="text-compact-table! enabled:cursor-pointer">Batal edit</flux:button>
+                class="text-compact-table! enabled:cursor-pointer">{{ $canManageVisits ? 'Batal edit' : 'Tutup detail' }}</flux:button>
         @endif
         <flux:button :href="route('dashboard')" size="xs" class="cursor-pointer text-compact-table!">Keluar</flux:button>
     </footer>

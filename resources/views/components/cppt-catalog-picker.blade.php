@@ -43,19 +43,22 @@
             if (item) item.directions = choice;
             this.$flux.modal('cppt-directions').close();
         },
+        focusDirections(item, event) {
+            if (event.shiftKey || event.isComposing || !this.setQuantity(item, event.target)) return;
+            event.preventDefault();
+            const row = event.target.closest('tr');
+            this.$nextTick(() => row?.querySelector('[data-prescription-directions]')?.focus());
+        },
         @endif
         stock: @js($stock),
         items: [],
         selected: [],
-        @if ($type === 'diagnoses')
         promoted: [],
+        @if ($type === 'diagnoses')
         isSelected(code) {
             return this.selected.some(item => item.code === code);
         },
         @endif
-        get pinnedItems() {
-            return {{ $type === 'diagnoses' ? 'this.promoted' : 'this.selected' }};
-        },
         search: '',
         limit: 40,
         loading: true,
@@ -79,7 +82,7 @@
         },
         get matches() {
             const words = this.search.trim().toLocaleLowerCase('id-ID').split(/\s+/).filter(Boolean);
-            const pinnedCodes = new Set(this.pinnedItems.map(item => item.code));
+            const pinnedCodes = new Set(this.promoted.map(item => item.code));
             const matches = [];
             for (const item of this.items) {
                 if (pinnedCodes.has(item.code) || !words.every(word => item.searchText.includes(word))) continue;
@@ -89,13 +92,17 @@
             return matches;
         },
         get rows() {
-            return [...this.pinnedItems, ...this.matches.slice(0, this.limit)];
+            const rows = [...this.promoted, ...this.matches.slice(0, this.limit)];
+            @if ($type === 'medicines')
+            const selectedByCode = new Map(this.selected.map(item => [item.code, item]));
+            return rows.map(item => selectedByCode.get(item.code) ?? item);
+            @else
+            return rows;
+            @endif
         },
         resetPicker() {
             this.selected = [];
-            @if ($type === 'diagnoses')
             this.promoted = [];
-            @endif
             this.search = '';
             this.limit = 40;
         },
@@ -118,10 +125,11 @@
                 input.setCustomValidity('Qty harus berupa angka, misalnya 2 atau 2,5.');
                 input.setAttribute('aria-invalid', 'true');
                 input.reportValidity();
-                return;
+                return false;
             }
             input.value = value;
             this.select(item, quantity);
+            return quantity > 0;
         },
         available(code) {
             if (!this.stock.depot) return '—';
@@ -134,9 +142,7 @@
     })))"
     x-on:cppt-catalog-saved.window="resetPicker()"
     x-on:cppt-catalog-reset.window="resetPicker()"
-    @if ($type === 'diagnoses')
-    x-on:cppt-promote-diagnoses.window="promoted = [...selected]"
-    @endif
+    x-on:cppt-promote-catalog.window="promoted = selected.map(({ quantity, directions, ...item }) => item)"
     x-on:cppt-search-catalog.window="search = $event.detail; limit = 40"
     class="space-y-3"
 >
@@ -170,14 +176,15 @@
                                     x-bind:value="item.quantity ?? ''"
                                     x-on:input="$event.target.setCustomValidity(''); $event.target.removeAttribute('aria-invalid')"
                                     x-on:change="setQuantity(item, $event.target)"
-                                    x-on:keydown.enter.prevent="$event.target.blur()"
+                                    x-on:keydown.enter.prevent="focusDirections(item, $event)"
+                                    x-on:keydown.tab="focusDirections(item, $event)"
                                     class="absolute inset-0 block h-full w-full rounded-none border-0 bg-blue-50 px-2 text-end text-compact-table tabular-nums focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-teal-600 aria-invalid:ring-1 aria-invalid:ring-rose-500 aria-invalid:ring-inset dark:bg-zinc-800"
                                 />
                             </flux:table.cell>
                             <flux:table.cell class="w-64">
                                 <template x-if="item.quantity > 0">
                                     <div class="flex items-center gap-1.5" x-id="['cppt-directions-input']">
-                                        <input type="text" maxlength="150" x-bind:id="$id('cppt-directions-input')" x-bind:aria-label="'Aturan pakai ' + item.name"
+                                        <input type="text" data-prescription-directions maxlength="150" x-bind:id="$id('cppt-directions-input')" x-bind:aria-label="'Aturan pakai ' + item.name"
                                             placeholder="Ketik atau tekan F4" x-model="item.directions"
                                             aria-keyshortcuts="F4 Alt+ArrowRight"
                                             x-on:keydown.f4.prevent="openDirections(item)"

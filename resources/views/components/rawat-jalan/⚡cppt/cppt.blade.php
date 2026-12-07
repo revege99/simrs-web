@@ -148,6 +148,16 @@
                 @else
                     <form id="cppt-examination-form" wire:submit="{{ $editingExamination === null ? 'saveExamination' : 'updateExamination' }}"
                         class="compact-form space-y-4 print:hidden" wire:key="cppt-examination-form" x-data="cpptDictation"
+                        x-on:keydown.enter="
+                            const field = $event.target;
+                            if ($event.isComposing || field.closest('dialog') || !field.matches('input, textarea, select')) return;
+                            if ($event.shiftKey && field.matches('textarea')) return;
+                            $event.preventDefault();
+                            const fields = [...$el.querySelectorAll('input:not([readonly]):not([type=hidden]), textarea:not([readonly]), select')]
+                                .filter(input => !input.matches(':disabled') && !input.closest('dialog') && input.getClientRects().length);
+                            const index = fields.indexOf(field);
+                            if (index !== -1) fields[index + 1]?.focus();
+                        "
                         x-on:cppt-examination-picked.window="$nextTick(() => { $el.scrollIntoView({ block: 'start' }); $el.querySelector('#cppt-note-keluhan')?.focus({ preventScroll: true }) })">
                         @if (! auth()->user()->khanza_admin && ! $this->canSaveSection)
                             <p class="text-xs text-slate-600 dark:text-zinc-300">Masuk dengan akun dokter atau perawat yang terhubung ke data pegawai Khanza untuk menyimpan pemeriksaan.</p>
@@ -298,14 +308,14 @@
                                 x-on:input="$dispatch('cppt-search-catalog', $event.target.value)"
                                 x-on:cppt-catalog-saved.window="$el.value = ''"
                                 x-on:cppt-catalog-reset.window="$el.value = ''" />
-                            @if ($section === 'diagnosa')
-                                <flux:button type="button" size="xs" icon="check"
-                                    aria-label="Pindahkan diagnosa terpilih ke atas" title="Pindahkan diagnosa terpilih ke atas"
-                                    class="text-teal-700 dark:text-teal-400"
-                                    x-on:click="$dispatch('cppt-promote-diagnoses')" />
-                            @else
+                            @if ($section === 'resep')
                                 <x-cppt-dictation-button field="cppt-catalog-search-input" label="Pencarian obat" kind="search" />
                             @endif
+                            <flux:button type="button" size="xs" icon="check"
+                                :aria-label="$section === 'diagnosa' ? 'Pindahkan diagnosa terpilih ke atas' : 'Pindahkan obat terpilih ke atas'"
+                                :title="$section === 'diagnosa' ? 'Pindahkan diagnosa terpilih ke atas' : 'Pindahkan obat terpilih ke atas'"
+                                class="text-teal-700 dark:text-teal-400 enabled:cursor-pointer"
+                                x-on:click="$dispatch('cppt-promote-catalog')" />
                         </div>
                     @endif
                     <div class="flex flex-wrap gap-2">

@@ -42,19 +42,8 @@ new class extends Component
     {
         $this->monitoring = $monitoring;
         $this->serviceTime = $serviceTime;
-        $this->authorizeMonitoring();
         $this->filterPayerCode = session()->get($this->visitFilterSessionKey().'.applied.filterPayerCode', '');
         $this->initializeVisitFilters(now('Asia/Jakarta')->toDateString());
-    }
-
-    public function hydrate(): void
-    {
-        $this->authorizeMonitoring();
-    }
-
-    private function authorizeMonitoring(): void
-    {
-        abort_if($this->monitoring && ! auth()->user()->khanza_admin, 403);
     }
 
     public function applyVisitFilters(): void

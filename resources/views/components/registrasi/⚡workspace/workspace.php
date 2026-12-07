@@ -256,13 +256,16 @@ new class extends Component
 
     public function openVisitEdit(WriteKhanzaRegistration $writer, string $visitNumber): void
     {
-        Gate::authorize('manage-khanza-registration');
+        $canManage = Gate::allows('manage-khanza-registration');
+        $doctor = auth()->user()->khanza_doctor_code;
+        abort_unless($canManage || $doctor !== null, 403);
         $this->resetValidation('visitAction');
 
         try {
             $visit = DB::connection('khanza')->table('reg_periksa as visits')
                 ->leftJoin('pasien as patients', 'patients.no_rkm_medis', '=', 'visits.no_rkm_medis')
                 ->where('visits.no_rawat', $visitNumber)
+                ->when(! $canManage, fn ($query) => $query->where('visits.kd_dokter', $doctor))
                 ->first([
                     'visits.no_rawat', 'visits.no_reg', 'visits.tgl_registrasi', 'visits.jam_reg',
                     'visits.kd_dokter', 'visits.kd_poli', 'visits.no_rkm_medis', 'visits.p_jawab',

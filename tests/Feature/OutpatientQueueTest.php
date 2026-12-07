@@ -275,6 +275,15 @@ test('Waktu Layanan Poli uses existing PCare creation timestamps where available
         ->assertSee('08:00:00')->assertSee('08:20:00')->assertSee('08:21:00')->assertSee('Pasien Layanan 2');
 });
 
+test('doctors and outpatient nurses can open the PCare monitoring menu', function (array $profile): void {
+    $this->actingAs(User::factory()->create($profile));
+    $this->get(route('dashboard'))->assertOk()->assertSee('Monitoring Bridging PCare');
+    $this->get(route('menu.show', 'monitoring'))->assertOk()->assertSee('Monitoring Bridging PCare');
+})->with([
+    'doctor' => [['khanza_doctor_code' => 'D01']],
+    'nurse' => [['khanza_staff_code' => 'N01', 'khanza_outpatient_access' => true]],
+]);
+
 test('PCare monitoring reads all four stages per visit and distinguishes unavailable sources', function (): void {
     $this->travelTo(now('Asia/Jakarta')->setDate(2026, 11, 26)->setTime(9, 0));
     $this->actingAs(User::factory()->create(['khanza_admin' => true]));

@@ -83,6 +83,14 @@ new class extends Component
     public ?string $dischargeStatusCare = null;
 
     #[Locked]
+    public ?string $diagnosisPicker = null;
+
+    #[Locked]
+    public ?array $diagnosisReferences = null;
+
+    public string $diagnosisSearch = '';
+
+    #[Locked]
     public ?array $referralFacility = null;
 
     #[Locked]
@@ -546,6 +554,7 @@ new class extends Component
     public function closeBridgingForm(): void
     {
         $this->cancelPcareBridgingEdit();
+        $this->closeDiagnosisPicker();
         $this->bridgingFormOpen = false;
         $this->reset(['editingBridgingVisit', 'bridgingParticipant', 'bridgingParticipantNotice', 'referralSpecialists',
             'referralSpecialist', 'referralSubspecialists', 'referralSubspecialist',
@@ -746,6 +755,48 @@ new class extends Component
 
         $this->dispatch('cppt-discharge-status-selected', status: $this->dischargeStatuses[$index]);
         $this->modal('cppt-referral-discharge')->close();
+    }
+
+    public function openDiagnosisPicker(string $slot): void
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen && $this->canSavePcareBridging, 403);
+        abort_unless(in_array($slot, ['Diagnosa 1', 'Diagnosa 2', 'Diagnosa 3'], true), 422);
+        $this->closeDiagnosisPicker();
+        $this->diagnosisPicker = $slot;
+        $this->modal('cppt-diagnosis-picker')->show();
+    }
+
+    public function updatedDiagnosisSearch(): void
+    {
+        $this->diagnosisReferences = null;
+        $this->resetValidation('diagnosisSearch');
+        if ($this->diagnosisPicker === null || trim($this->diagnosisSearch) === '') {
+            return;
+        }
+
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen && $this->canSavePcareBridging, 403);
+        $query = trim($this->validate(['diagnosisSearch' => ['required', 'string', 'max:100']])['diagnosisSearch']);
+        try {
+            $this->diagnosisReferences = app(PcareClient::class)->diagnosisReferences($query);
+        } catch (Throwable) {
+            $this->addError('diagnosisSearch', 'Referensi diagnosa belum dapat diambil dari PCare.');
+        }
+    }
+
+    public function chooseDiagnosisReference(int $index): void
+    {
+        abort_unless($this->section === 'bridging' && $this->bridgingFormOpen && $this->canSavePcareBridging
+            && $this->diagnosisPicker !== null && isset($this->diagnosisReferences[$index]), 403);
+
+        $this->dispatch('cppt-diagnosis-selected', slot: $this->diagnosisPicker, diagnosis: $this->diagnosisReferences[$index]);
+        $this->modal('cppt-diagnosis-picker')->close();
+        $this->closeDiagnosisPicker();
+    }
+
+    public function closeDiagnosisPicker(): void
+    {
+        $this->reset(['diagnosisPicker', 'diagnosisReferences', 'diagnosisSearch']);
+        $this->resetValidation('diagnosisSearch');
     }
 
     public function chooseReferralFacility(int $index): void

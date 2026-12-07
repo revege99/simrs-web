@@ -3,7 +3,7 @@
     class="shrink-0 overflow-hidden rounded-[10px] border border-workspace-line bg-white dark:border-zinc-700 dark:bg-zinc-900">
     <summary class="group flex min-h-11 cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-workspace-heading hover:bg-workspace-stripe focus-visible:outline-2 focus-visible:outline-teal-600 dark:text-zinc-100 dark:hover:bg-zinc-800 [&::-webkit-details-marker]:hidden">
         <flux:icon.clipboard-document-list class="size-4 text-teal-700 dark:text-teal-300" />
-        <span class="text-section-title font-semibold">{{ $editingVisitNumber === null ? 'Input Pasien' : 'Edit Registrasi' }}</span>
+        <span class="text-section-title font-semibold">{{ $editingVisitNumber === null ? 'Input Pasien' : ($canManageVisits ? 'Edit Registrasi' : 'Detail Registrasi') }}</span>
         @if ($editingVisitNumber !== null && $editingVisitStatus !== '')
             <flux:badge size="sm">{{ $editingVisitStatus }}</flux:badge>
         @endif
@@ -23,7 +23,7 @@
         @endif
 
         <div class="grid gap-x-5 gap-y-3 lg:grid-cols-2">
-            <fieldset aria-label="Data registrasi" class="min-w-0 space-y-2">
+            <fieldset aria-label="Data registrasi" @disabled($editingVisitNumber !== null && ! $canManageVisits) class="min-w-0 space-y-2">
                 <div class="grid gap-2 xl:grid-cols-2">
                     <div class="{{ $field }} xl:grid-cols-[6.5rem_minmax(0,1fr)]">
                         <label for="registration-number" class="{{ $label }}">No. Registrasi</label>
@@ -71,7 +71,7 @@
                 @endforeach
             </fieldset>
 
-            <fieldset aria-label="Data pasien dan pembayaran" class="min-w-0 space-y-2">
+            <fieldset aria-label="Data pasien dan pembayaran" @disabled($editingVisitNumber !== null && ! $canManageVisits) class="min-w-0 space-y-2">
                 <div class="{{ $field }}">
                     <label for="registration-medical-record" class="{{ $label }}">No. Rekam Medis</label>
                     <div class="grid min-w-0 grid-cols-[minmax(0,.7fr)_minmax(0,1.3fr)_auto] items-center gap-2 sm:grid-cols-[6rem_minmax(0,1fr)_auto]">

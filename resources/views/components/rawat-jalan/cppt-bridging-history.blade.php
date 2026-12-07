@@ -240,4 +240,32 @@
 
 @if ($bridgingFormOpen)
     @include('components.rawat-jalan.cppt-referral-lookups')
+    <flux:modal name="cppt-diagnosis-picker" wire:close="closeDiagnosisPicker" aria-labelledby="cppt-diagnosis-picker-heading" class="w-full max-w-lg">
+        @if ($diagnosisPicker !== null)
+            <div class="compact-form space-y-3">
+                <flux:heading id="cppt-diagnosis-picker-heading">Pilih {{ $diagnosisPicker }} PCare</flux:heading>
+                <flux:input type="search" aria-label="Cari diagnosa PCare" placeholder="Cari kode atau nama diagnosa"
+                    maxlength="100" wire:model.live.debounce.1500ms="diagnosisSearch" autofocus />
+                <p wire:loading wire:target="diagnosisSearch" role="status" class="text-compact-table">Memuat referensi PCare…</p>
+                @if ($diagnosisReferences === [])
+                    <p role="status" wire:loading.remove wire:target="diagnosisSearch" class="text-compact-table">Diagnosa tidak ditemukan.</p>
+                @elseif ($diagnosisReferences !== null)
+                    <ul aria-label="Hasil pencarian diagnosa" wire:loading.remove wire:target="diagnosisSearch"
+                        class="max-h-[45dvh] divide-y divide-workspace-line overflow-auto rounded-md border border-workspace-line dark:divide-zinc-700 dark:border-zinc-700">
+                        @foreach ($diagnosisReferences as $index => $diagnosis)
+                            <li wire:key="pcare-diagnosis-{{ $index }}-{{ $diagnosis['code'] }}">
+                                <button type="button" wire:click="chooseDiagnosisReference({{ $index }})"
+                                    wire:loading.attr="disabled" wire:target="chooseDiagnosisReference"
+                                    class="flex w-full items-center gap-3 px-3 py-1.5 text-left text-compact-table enabled:cursor-pointer hover:bg-teal-50 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-teal-700 dark:hover:bg-teal-950">
+                                    <span class="w-20 shrink-0 font-semibold">{{ $diagnosis['code'] }}</span>
+                                    <span>{{ $diagnosis['name'] }}</span>
+                                </button>
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
+                <flux:error name="diagnosisSearch" />
+            </div>
+        @endif
+    </flux:modal>
 @endif

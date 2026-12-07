@@ -11,13 +11,13 @@
         taccCode: @js($prefill['taccCode'] ?? ''),
         taccReason: @js($prefill['taccReason'] ?? ''),
         registrationDate: @js($prefill['registrationDate'] ?? $visit->tgl_registrasi ?? ''),
-        diagnosisCode: @js($prefill['visitFields']['Diagnosa 1'][0] ?? ''),
-        diagnosisName: @js($prefill['visitFields']['Diagnosa 1'][1] ?? ''),
+        diagnoses: @js(array_intersect_key($prefill['visitFields'], array_flip(['Diagnosa 1', 'Diagnosa 2', 'Diagnosa 3']))),
         get complicationReason() {
-            return [this.diagnosisCode.trim(), this.diagnosisName.trim()].filter(Boolean).join(' - ');
+            return this.diagnoses['Diagnosa 1'].map(value => String(value ?? '').trim()).filter(Boolean).join(' - ');
         },
     }"
     x-on:cppt-discharge-status-selected.window="dischargeStatus = $event.detail.status"
+    x-on:cppt-diagnosis-selected.window="diagnoses[$event.detail.slot] = [$event.detail.diagnosis.code, $event.detail.diagnosis.name]"
     x-effect="if (!visitEnabled) referralEnabled = false; if (!referralEnabled) referralType = ''"
     x-on:submit.prevent="
         const input = Object.fromEntries(new FormData($el));
@@ -121,10 +121,12 @@
                         @php($field = \Illuminate\Support\Str::slug($label))
                         @php($id = 'pcare-'.$field)
                         @php([$code, $name] = $prefill['visitFields'][$label])
-                        <x-cppt-bridging-field :label="$label" :picker="$label !== 'Status Pulang'" class="[&>label]:w-28">
+                        @php($isDiagnosis = str_starts_with($label, 'Diagnosa '))
+                        @php($diagnosisModel = $isDiagnosis ? 'diagnoses['.\Illuminate\Support\Js::from($label)->toHtml().']' : null)
+                        <x-cppt-bridging-field :label="$label" :picker="! $isDiagnosis && $label !== 'Status Pulang'" class="[&>label]:w-28">
                             @if ($code !== null)
-                                @if ($label === 'Diagnosa 1')
-                                    <flux:input aria-label="Kode Diagnosa 1" name="kode-diagnosa-1" :value="$code" x-model="diagnosisCode" class="w-20! shrink-0" />
+                                @if ($isDiagnosis)
+                                    <flux:input :aria-label="'Kode '.$label" :name="'kode-'.$field" :value="$code" :x-model="$diagnosisModel.'[0]'" class="w-20! shrink-0" />
                                 @elseif ($label === 'Status Pulang')
                                     <flux:input aria-label="Kode Status Pulang" name="kode-status-pulang" :value="$code"
                                         x-bind:value="referralEnabled && !editing ? '4' : (dischargeStatus?.code ?? @js($code))" readonly class="w-20! shrink-0" />
@@ -132,8 +134,11 @@
                                     <flux:input :aria-label="'Kode '.$label" :name="'kode-'.$field" :value="$code" class="w-20! shrink-0" />
                                 @endif
                             @endif
-                            @if ($label === 'Diagnosa 1')
-                                <flux:input :id="$id" :name="$field" :value="$name" x-model="diagnosisName" />
+                            @if ($isDiagnosis)
+                                <flux:input :id="$id" :name="$field" :value="$name" :x-model="$diagnosisModel.'[1]'" />
+                                <flux:button type="button" size="xs" icon="paper-clip" variant="ghost"
+                                    :aria-label="'Pilih '.$label" :title="'Pilih '.$label"
+                                    wire:click="openDiagnosisPicker(@js($label))" class="shrink-0 enabled:cursor-pointer" />
                             @elseif ($label === 'Status Pulang')
                                 <flux:input :id="$id" :value="$name" x-bind:value="referralEnabled && !editing ? 'Rujuk Vertikal' : (dischargeStatus?.name ?? @js($code === '4' ? 'Rujuk Vertikal' : $name))" readonly />
                                 <flux:button type="button" size="xs" icon="paper-clip" variant="ghost"

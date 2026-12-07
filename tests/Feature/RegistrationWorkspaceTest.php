@@ -723,7 +723,11 @@ test('the signed in doctor is scoped automatically while a Khanza admin can choo
         ->set('filterDoctorCode', 'D02')
         ->call('applyVisitFilters')
         ->assertSet('filterDoctorCode', 'D01')
-        ->assertDontSee('2026/11/25/000002');
+        ->assertDontSee('2026/11/25/000002')
+        ->call('openVisitEdit', '2026/11/25/000002')->assertSet('editingVisitNumber', null)
+        ->call('openVisitEdit', '2026/11/25/000001')->assertSet('editingVisitNumber', '2026/11/25/000001')
+        ->assertSet('medicalRecordNumber', '000001')->assertSee('Detail Registrasi')
+        ->call('confirmVisitUpdate')->assertForbidden();
 
     Livewire::actingAs($admin)->test('registrasi.workspace')
         ->assertSet('filterDoctorCode', '')

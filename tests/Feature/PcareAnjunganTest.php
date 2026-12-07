@@ -130,6 +130,18 @@ test('iCare signs the FKTP POST with doctor credentials and stores its full wire
     $this->assertDatabaseHas('bridging_logs', ['operation' => 'CPPT Cek iCare', 'outcome' => 'invalid_url', 'bpjs_code' => 200]);
 });
 
+test('PCare requests and logs diagnosis reference search', function (): void {
+    $url = 'https://pcare.example.test/pcare-rest/diagnosa/demam%20uji/0/500';
+    $this->mock(BpjsResponseDecoder::class)->shouldReceive('decode')->once()
+        ->andReturn(['list' => [['kdDiag' => 'R50', 'nmDiag' => 'Demam Uji']]]);
+    Http::fake([$url => Http::response(['metaData' => ['code' => 200], 'response' => 'diagnoses'])]);
+
+    expect(app(PcareClient::class)->diagnosisReferences('demam uji'))->toBe([['code' => 'R50', 'name' => 'Demam Uji']]);
+    Http::assertSent(fn (Request $request): bool => $request->method() === 'GET' && $request->url() === $url
+        && $request->hasHeader('Content-Type', 'application/json; charset=utf-8'));
+    $this->assertDatabaseHas('bridging_logs', ['operation' => 'Referensi Diagnosa', 'url' => $url, 'outcome' => 'success']);
+});
+
 test('PCare requests discharge statuses for the selected care type', function (bool $inpatient, string $parameter) {
     $this->freezeTime();
     $url = 'https://pcare.example.test/pcare-rest/statuspulang/rawatInap/'.$parameter;

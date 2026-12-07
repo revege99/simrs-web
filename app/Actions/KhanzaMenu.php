@@ -10,7 +10,14 @@ class KhanzaMenu
 {
     public function visible(?User $user): array
     {
-        return $user === null ? [] : once(fn (): array => $this->filter($user));
+        return $user === null ? [] : once(function () use ($user): array {
+            $menus = $this->filter($user);
+            if ($user->can('view-khanza-cppt')) {
+                $menus['monitoring'] = config('simrs.additional_menus.monitoring');
+            }
+
+            return $menus;
+        });
     }
 
     private function filter(User $user): array

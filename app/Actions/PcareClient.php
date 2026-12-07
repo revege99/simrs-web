@@ -398,6 +398,12 @@ class PcareClient
             'kdStatusPulang', 'nmStatusPulang', contentType: 'application/json; charset=utf-8');
     }
 
+    public function diagnosisReferences(string $query): array
+    {
+        return $this->namedReferences('diagnosa/'.rawurlencode($query).'/0/500',
+            'kdDiag', 'nmDiag', contentType: 'application/json; charset=utf-8');
+    }
+
     public function referralProviderReferences(string $subspecialistCode, string $facilityCode, string $date): array
     {
         $path = sprintf('spesialis/rujuk/subspesialis/%s/sarana/%s/tglEstRujuk/%s',
@@ -439,6 +445,7 @@ class PcareClient
             'kdSubSpesialis' => 'Referensi Subspesialis',
             'kdSarana' => 'Referensi Sarana',
             'kdStatusPulang' => 'Referensi Status Pulang',
+            'kdDiag' => 'Referensi Diagnosa',
             'kdppk' => 'Referensi PPK Rujukan',
             default => 'Referensi PCare',
         };
