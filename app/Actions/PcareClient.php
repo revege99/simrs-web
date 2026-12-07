@@ -401,7 +401,7 @@ class PcareClient
     public function diagnosisReferences(string $query): array
     {
         return $this->namedReferences('diagnosa/'.rawurlencode($query).'/0/500',
-            'kdDiag', 'nmDiag', contentType: 'application/json; charset=utf-8');
+            'kdDiag', 'nmDiag', ['nonSpesialis' => 'nonSpesialis'], 'application/json; charset=utf-8');
     }
 
     public function referralProviderReferences(string $subspecialistCode, string $facilityCode, string $date): array
@@ -468,7 +468,13 @@ class PcareClient
                 $reference = ['code' => trim((string) $code), 'name' => trim($name)];
                 foreach ($additionalFields as $key => $field) {
                     $value = $row[$field] ?? null;
-                    $reference[$key] = is_string($value) ? trim($value) : '';
+                    $reference[$key] = $key === 'nonSpesialis'
+                        ? match ($value) {
+                            true, 'true', 1, '1' => true,
+                            false, 'false', 0, '0' => false,
+                            default => null,
+                        }
+                    : (is_string($value) ? trim($value) : '');
                 }
                 $references[] = $reference;
             }

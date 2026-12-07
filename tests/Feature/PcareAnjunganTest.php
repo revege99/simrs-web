@@ -133,10 +133,16 @@ test('iCare signs the FKTP POST with doctor credentials and stores its full wire
 test('PCare requests and logs diagnosis reference search', function (): void {
     $url = 'https://pcare.example.test/pcare-rest/diagnosa/demam%20uji/0/500';
     $this->mock(BpjsResponseDecoder::class)->shouldReceive('decode')->once()
-        ->andReturn(['list' => [['kdDiag' => 'R50', 'nmDiag' => 'Demam Uji']]]);
+        ->andReturn(['list' => [
+            ['kdDiag' => 'R50', 'nmDiag' => 'Demam Uji', 'nonSpesialis' => false],
+            ['kdDiag' => 'R50.9', 'nmDiag' => 'Demam Lain', 'nonSpesialis' => true],
+        ]]);
     Http::fake([$url => Http::response(['metaData' => ['code' => 200], 'response' => 'diagnoses'])]);
 
-    expect(app(PcareClient::class)->diagnosisReferences('demam uji'))->toBe([['code' => 'R50', 'name' => 'Demam Uji']]);
+    expect(app(PcareClient::class)->diagnosisReferences('demam uji'))->toBe([
+        ['code' => 'R50', 'name' => 'Demam Uji', 'nonSpesialis' => false],
+        ['code' => 'R50.9', 'name' => 'Demam Lain', 'nonSpesialis' => true],
+    ]);
     Http::assertSent(fn (Request $request): bool => $request->method() === 'GET' && $request->url() === $url
         && $request->hasHeader('Content-Type', 'application/json; charset=utf-8'));
     $this->assertDatabaseHas('bridging_logs', ['operation' => 'Referensi Diagnosa', 'url' => $url, 'outcome' => 'success']);

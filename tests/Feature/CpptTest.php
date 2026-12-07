@@ -311,11 +311,14 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
     $pcare->shouldReceive('subspecialistReferences')->once()->with('ANA')
         ->andReturn([['code' => '027', 'name' => 'Anak Alergi Imunologi']]);
     $pcare->shouldReceive('facilityReferences')->once()
-        ->andReturn([['code' => '9', 'name' => 'Sarana Uji']]);
+        ->andReturn([['code' => '9', 'name' => 'AMBULAN'], ['code' => '8', 'name' => 'Sarana Uji']]);
     $pcare->shouldReceive('dischargeStatusReferences')->once()->with(false)
         ->andReturn([['code' => '3', 'name' => 'Berobat Jalan']]);
     $pcare->shouldReceive('diagnosisReferences')->times(3)->with('r50')
-        ->andReturn([['code' => 'R50', 'name' => 'Demam Uji']]);
+        ->andReturn([
+            ['code' => 'R50', 'name' => 'Demam Uji', 'nonSpesialis' => false],
+            ['code' => 'R50.9', 'name' => 'Demam Lain', 'nonSpesialis' => true],
+        ]);
     $pcare->shouldReceive('dischargeStatusReferences')->once()->with(true)
         ->andReturn([['code' => '1', 'name' => 'Pulang Membaik']]);
     $pcare->shouldReceive('specialReferralProviderReferences')->once()->with('IGD', '0000000000001', '29-11-2026')
@@ -375,18 +378,20 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         ->assertSet('referralSubspecialist', ['code' => '027', 'name' => 'Anak Alergi Imunologi'])
         ->assertSee('value="027"', escape: false)->assertSet('bridgingFormOpen', true)
         ->assertSet('referralFacilities', null)
+        ->assertSet('referralFacility', ['code' => '9', 'name' => 'AMBULAN'])
         ->call('openDiagnosisPicker', 'Diagnosa 1')->assertSet('diagnosisReferences', null)
-        ->set('diagnosisSearch', 'r50')->assertSee('Demam Uji')->call('chooseDiagnosisReference', 0)
-        ->assertDispatched('cppt-diagnosis-selected', slot: 'Diagnosa 1', diagnosis: ['code' => 'R50', 'name' => 'Demam Uji'])
-        ->call('openDiagnosisPicker', 'Diagnosa 2')->set('diagnosisSearch', 'r50')->call('chooseDiagnosisReference', 0)
-        ->assertDispatched('cppt-diagnosis-selected', slot: 'Diagnosa 2', diagnosis: ['code' => 'R50', 'name' => 'Demam Uji'])
+        ->set('diagnosisSearch', 'r50')->assertSeeInOrder(['Nonspesialis', 'Demam Uji', 'false'])->call('chooseDiagnosisReference', 0)
+        ->assertDispatched('cppt-diagnosis-selected', slot: 'Diagnosa 1', diagnosis: ['code' => 'R50', 'name' => 'Demam Uji', 'nonSpesialis' => false])
+        ->call('openDiagnosisPicker', 'Diagnosa 2')->set('diagnosisSearch', 'r50')->call('chooseDiagnosisReference', 1)
+        ->assertDispatched('cppt-diagnosis-selected', slot: 'Diagnosa 2', diagnosis: ['code' => 'R50.9', 'name' => 'Demam Lain', 'nonSpesialis' => true])
         ->call('openDiagnosisPicker', 'Diagnosa 3')->set('diagnosisSearch', 'r50')->call('chooseDiagnosisReference', 0)
-        ->assertDispatched('cppt-diagnosis-selected', slot: 'Diagnosa 3', diagnosis: ['code' => 'R50', 'name' => 'Demam Uji'])
+        ->assertDispatched('cppt-diagnosis-selected', slot: 'Diagnosa 3', diagnosis: ['code' => 'R50', 'name' => 'Demam Uji', 'nonSpesialis' => false])
         ->call('openDischargeStatuses', '10')->assertSet('dischargeStatuses.0.code', '3')
         ->call('openDischargeStatuses', '20')->assertSee('Pulang Membaik')
         ->call('chooseDischargeStatus', 0)->assertDispatched('cppt-discharge-status-selected', status: ['code' => '1', 'name' => 'Pulang Membaik'])
         ->call('loadReferralProviders')->assertHasErrors('referralProvider')
         ->call('loadReferralFacilities')->assertSee('Sarana Uji')
+        ->call('chooseReferralFacility', 1)->assertSet('referralFacility.code', '8')
         ->call('chooseReferralFacility', 0)->assertSet('referralFacility.code', '9')
         ->set('referralDate', '')->call('loadReferralProviders')->assertHasErrors('referralDate')
         ->set('referralDate', '2026-11-28')->call('loadReferralProviders')->assertHasNoErrors()->assertSee('PPK Uji')
@@ -413,11 +418,21 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
     $html = html_entity_decode($page->html(), ENT_QUOTES | ENT_HTML5);
     foreach (['Diagnosa 1', 'Diagnosa 2', 'Diagnosa 3'] as $label) {
         expect($html)->toContain('x-model="diagnoses[\''.$label.'\'][0]"', 'x-model="diagnoses[\''.$label.'\'][1]"');
+        expect($html)->toContain('x-bind:value="String(diagnoses[\''.$label.'\'][2] ?? \'\')"');
+    }
+
+    $writer = $this->mock(SavePcareBridging::class);
+    $writer->shouldNotReceive('submit');
+    $subspecialtyInput = ['tglDaftar' => '2026-11-26', 'kode-diagnosa-2' => 'R50.9'];
+    foreach (['', '-1'] as $missingTacc) {
+        $page->call('savePcareBridging', $subspecialtyInput, true, 'subspesialis', $missingTacc, '')
+            ->assertDispatched('toast-show', slots: ['text' => 'Diagnosa pasien membutuhkan TACC.', 'heading' => 'Bridging belum tersimpan'])
+            ->assertSet('bridgingFormOpen', true);
     }
 
     $writer = $this->mock(SavePcareBridging::class);
     $writer->shouldReceive('submit')->once()->andThrow(ValidationException::withMessages(['pcareResponse' => 'suhu tidak valid']));
-    $page->call('savePcareBridging', ['tglDaftar' => '2026-11-26'], true, null, '', '')
+    $page->call('savePcareBridging', $subspecialtyInput, true, 'subspesialis', '1', '< 3 Hari')
         ->assertHasNoErrors()->assertDispatched('toast-show', slots: [
             'text' => 'suhu tidak valid', 'heading' => 'Bridging belum tersimpan',
         ])->assertSet('bridgingFormOpen', true);

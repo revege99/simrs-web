@@ -88,6 +88,9 @@ new class extends Component
     #[Locked]
     public ?array $diagnosisReferences = null;
 
+    #[Locked]
+    public array $diagnosesRequiringTacc = [];
+
     public string $diagnosisSearch = '';
 
     #[Locked]
@@ -486,6 +489,7 @@ new class extends Component
         }
         $this->bridgingFormOpen = true;
         $this->referralDate = $this->examDate;
+        $this->referralFacility = ['code' => '9', 'name' => 'AMBULAN'];
         $this->modal('cppt-bridging-data')->show();
     }
 
@@ -555,6 +559,7 @@ new class extends Component
     {
         $this->cancelPcareBridgingEdit();
         $this->closeDiagnosisPicker();
+        $this->reset('diagnosesRequiringTacc');
         $this->bridgingFormOpen = false;
         $this->reset(['editingBridgingVisit', 'bridgingParticipant', 'bridgingParticipantNotice', 'referralSpecialists',
             'referralSpecialist', 'referralSubspecialists', 'referralSubspecialist',
@@ -636,6 +641,16 @@ new class extends Component
             $this->toastBridgingFailure('Pilihan TACC tidak valid.');
 
             return;
+        }
+        if ($withVisit && $referral === 'subspesialis' && in_array($tacc, ['', '-1', '0'], true)) {
+            foreach ($this->diagnosesRequiringTacc as $field => $code) {
+                $diagnosis = $input[$field] ?? null;
+                if (is_string($diagnosis) && strcasecmp(trim($diagnosis), $code) === 0) {
+                    $this->toastBridgingFailure('Diagnosa pasien membutuhkan TACC.');
+
+                    return;
+                }
+            }
         }
         $prefill = $this->bridgingPrefill;
         $subspecialist = $referral === 'subspesialis' ? $this->referralSubspecialist : null;
@@ -788,7 +803,15 @@ new class extends Component
         abort_unless($this->section === 'bridging' && $this->bridgingFormOpen && $this->canSavePcareBridging
             && $this->diagnosisPicker !== null && isset($this->diagnosisReferences[$index]), 403);
 
-        $this->dispatch('cppt-diagnosis-selected', slot: $this->diagnosisPicker, diagnosis: $this->diagnosisReferences[$index]);
+        $diagnosis = $this->diagnosisReferences[$index];
+        $field = 'kode-'.Str::slug($this->diagnosisPicker);
+        if (($diagnosis['nonSpesialis'] ?? null) === true) {
+            $this->diagnosesRequiringTacc[$field] = $diagnosis['code'];
+        } else {
+            unset($this->diagnosesRequiringTacc[$field]);
+        }
+
+        $this->dispatch('cppt-diagnosis-selected', slot: $this->diagnosisPicker, diagnosis: $diagnosis);
         $this->modal('cppt-diagnosis-picker')->close();
         $this->closeDiagnosisPicker();
     }

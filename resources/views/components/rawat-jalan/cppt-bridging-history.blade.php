@@ -250,15 +250,19 @@
                 @if ($diagnosisReferences === [])
                     <p role="status" wire:loading.remove wire:target="diagnosisSearch" class="text-compact-table">Diagnosa tidak ditemukan.</p>
                 @elseif ($diagnosisReferences !== null)
+                    <div aria-hidden="true" class="grid grid-cols-[5rem_minmax(0,1fr)_6rem] gap-3 px-3 text-compact-table font-semibold">
+                        <span>Kode</span><span>Nama Diagnosa</span><span>Nonspesialis</span>
+                    </div>
                     <ul aria-label="Hasil pencarian diagnosa" wire:loading.remove wire:target="diagnosisSearch"
                         class="max-h-[45dvh] divide-y divide-workspace-line overflow-auto rounded-md border border-workspace-line dark:divide-zinc-700 dark:border-zinc-700">
                         @foreach ($diagnosisReferences as $index => $diagnosis)
                             <li wire:key="pcare-diagnosis-{{ $index }}-{{ $diagnosis['code'] }}">
                                 <button type="button" wire:click="chooseDiagnosisReference({{ $index }})"
                                     wire:loading.attr="disabled" wire:target="chooseDiagnosisReference"
-                                    class="flex w-full items-center gap-3 px-3 py-1.5 text-left text-compact-table enabled:cursor-pointer hover:bg-teal-50 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-teal-700 dark:hover:bg-teal-950">
-                                    <span class="w-20 shrink-0 font-semibold">{{ $diagnosis['code'] }}</span>
+                                    class="grid w-full grid-cols-[5rem_minmax(0,1fr)_6rem] items-center gap-3 px-3 py-1.5 text-left text-compact-table enabled:cursor-pointer hover:bg-teal-50 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-teal-700 dark:hover:bg-teal-950">
+                                    <span class="font-semibold">{{ $diagnosis['code'] }}</span>
                                     <span>{{ $diagnosis['name'] }}</span>
+                                    <span>{{ match ($diagnosis['nonSpesialis'] ?? null) { true => 'true', false => 'false', default => '—' } }}</span>
                                 </button>
                             </li>
                         @endforeach
