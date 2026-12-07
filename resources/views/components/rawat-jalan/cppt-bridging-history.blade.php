@@ -154,6 +154,8 @@
             confirm-label="Ya, ganti" confirm-action="confirmPcareBridgingEdit" cancel-action="cancelPcareBridgingEdit">
             @if ($editingBridgingVisit['referral'] !== null && ($pendingBridgingEdit['input']['kode-status-pulang'] ?? null) === '3')
                 Batalkan rujukan untuk kunjungan PCare <strong>{{ $editingBridgingVisit['number'] }}</strong> dan simpan sebagai kunjungan umum?
+            @elseif ($editingBridgingVisit['referral'] === null && $pendingBridgingEdit['referral'] !== null)
+                Ubah kunjungan PCare <strong>{{ $editingBridgingVisit['number'] }}</strong> menjadi rujukan?
             @else
                 Apakah Anda yakin ingin mengubah kunjungan PCare <strong>{{ $editingBridgingVisit['number'] }}</strong>?
             @endif

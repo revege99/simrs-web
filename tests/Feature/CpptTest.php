@@ -319,6 +319,8 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
             ['code' => 'R50', 'name' => 'Demam Uji', 'nonSpesialis' => false],
             ['code' => 'R50.9', 'name' => 'Demam Lain', 'nonSpesialis' => true],
         ]);
+    $pcare->shouldReceive('diagnosisReferences')->once()->with('R50.9')
+        ->andReturn([['code' => 'R50.9', 'name' => 'Demam Lain', 'nonSpesialis' => true]]);
     $pcare->shouldReceive('dischargeStatusReferences')->once()->with(true)
         ->andReturn([['code' => '1', 'name' => 'Pulang Membaik']]);
     $pcare->shouldReceive('specialReferralProviderReferences')->once()->with('IGD', '0000000000001', '29-11-2026')
@@ -349,6 +351,11 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         ->call('preparePcareBridgingEdit', [], '-1', '')
         ->call('confirmPcareBridgingEdit')->assertDispatched('toast-show')
         ->assertSet('pendingBridgingEdit', null)->assertSet('bridgingFormOpen', true)
+        ->call('preparePcareBridgingEdit', ['kode-diagnosa-1' => 'R50.9'], '-1', '', 'subspesialis')
+        ->assertSet('pendingBridgingEdit.referral', 'subspesialis')->assertSee('menjadi rujukan?')
+        ->call('confirmPcareBridgingEdit')->assertDispatched('toast-show', slots: [
+            'text' => 'Diagnosa pasien membutuhkan TACC.', 'heading' => 'Bridging belum tersimpan',
+        ])->assertSet('bridgingFormOpen', true)
         ->call('closeBridgingForm')->assertSet('editingBridgingVisit', null)
         ->call('selectBridgingRecord', 'subspesialis', $visit)->assertSee('Keluhan RIWAYAT-SPESIALIS')
         ->call('selectBridgingRecord', 'khusus', $otherVisit)->assertSee('Rincian riwayat tidak tersedia.')

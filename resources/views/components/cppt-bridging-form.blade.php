@@ -3,6 +3,7 @@
 <form id="cppt-bridging-save" aria-labelledby="cppt-bridging-modal-heading" class="compact-form cppt-bridging-form space-y-4"
     x-data="{
         editing: @js($edit !== null),
+        editingReferral: @js($edit !== null && filled($prefill['referral'] ?? null)),
         visitEnabled: true,
         care: '10',
         dischargeStatus: null,
@@ -22,7 +23,7 @@
     x-on:submit.prevent="
         const input = Object.fromEntries(new FormData($el));
         if (editing) {
-            $wire.preparePcareBridgingEdit(input, taccCode, taccReason);
+            $wire.preparePcareBridgingEdit(input, taccCode, taccReason, referralEnabled ? referralType : null);
         } else {
             $wire.savePcareBridging(input, visitEnabled, referralEnabled ? referralType : null, taccCode, taccReason);
         }
@@ -130,7 +131,7 @@
                                         :x-on:input="$diagnosisModel.'[2] = null'" class="w-20! shrink-0" />
                                 @elseif ($label === 'Status Pulang')
                                     <flux:input aria-label="Kode Status Pulang" name="kode-status-pulang" :value="$code"
-                                        x-bind:value="referralEnabled && !editing ? '4' : (dischargeStatus?.code ?? @js($code))" readonly class="w-20! shrink-0" />
+                                        x-bind:value="referralEnabled && !editingReferral ? '4' : (dischargeStatus?.code ?? @js($code))" readonly class="w-20! shrink-0" />
                                 @else
                                     <flux:input :aria-label="'Kode '.$label" :name="'kode-'.$field" :value="$code" class="w-20! shrink-0" />
                                 @endif
@@ -144,10 +145,10 @@
                                     :aria-label="'Pilih '.$label" :title="'Pilih '.$label"
                                     wire:click="openDiagnosisPicker(@js($label))" class="shrink-0 enabled:cursor-pointer" />
                             @elseif ($label === 'Status Pulang')
-                                <flux:input :id="$id" :value="$name" x-bind:value="referralEnabled && !editing ? 'Rujuk Vertikal' : (dischargeStatus?.name ?? @js($code === '4' ? 'Rujuk Vertikal' : $name))" readonly />
+                                <flux:input :id="$id" :value="$name" x-bind:value="referralEnabled && !editingReferral ? 'Rujuk Vertikal' : (dischargeStatus?.name ?? @js($code === '4' ? 'Rujuk Vertikal' : $name))" readonly />
                                 <flux:button type="button" size="xs" icon="paper-clip" variant="ghost"
                                     aria-label="Pilih Status Pulang" title="Pilih Status Pulang"
-                                    x-on:click="$wire.openDischargeStatuses(care)" x-bind:disabled="referralEnabled && !editing"
+                                    x-on:click="$wire.openDischargeStatuses(care)" x-bind:disabled="referralEnabled && !editingReferral"
                                     wire:loading.attr="disabled" wire:target="openDischargeStatuses"
                                     class="shrink-0 enabled:cursor-pointer" />
                             @else
@@ -163,7 +164,7 @@
         <legend class="px-1 text-section-title font-semibold">Rujuk Lanjut</legend>
         <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
             <label class="inline-flex items-center gap-2 text-compact-table has-[:enabled]:cursor-pointer">
-                <input type="checkbox" x-model="referralEnabled" x-bind:disabled="editing || !visitEnabled" class="size-4 accent-teal-700" />
+                <input type="checkbox" x-model="referralEnabled" x-bind:disabled="editingReferral || !visitEnabled" class="size-4 accent-teal-700" />
                 Isi data rujukan
             </label>
             <x-cppt-bridging-field label="Tgl. Est. Rujuk" class="flex-none">
@@ -172,7 +173,7 @@
         </div>
         <fieldset aria-label="Isian rujukan" x-bind:disabled="!visitEnabled || !referralEnabled" class="min-w-0 space-y-2 disabled:opacity-60 [&_div>label]:w-32">
             <label class="inline-flex cursor-pointer items-center gap-2 text-xs">
-                <input type="radio" name="referralType" value="subspesialis" x-model="referralType" x-bind:disabled="editing" class="size-4 accent-teal-700" />
+                <input type="radio" name="referralType" value="subspesialis" x-model="referralType" x-bind:disabled="editingReferral" class="size-4 accent-teal-700" />
                 Rujukan Subspesialis
             </label>
             <fieldset aria-label="Isian rujukan subspesialis" x-bind:disabled="referralType !== 'subspesialis'" class="grid min-w-0 gap-2 lg:grid-cols-2">
@@ -214,7 +215,7 @@
                 'thalassemia-hemofilia' => ['Rujukan Khusus Thalasemia dan Hemofilia', 'blood-disorder', 'bloodDisorderCode', 'bloodDisorderProvider', $bloodDisorderOptions],
             ] as $type => [$label, $picker, $codeProperty, $providerProperty, $options])
                 <label class="inline-flex cursor-pointer items-center gap-2 text-xs">
-                    <input type="radio" name="referralType" value="{{ $type }}" x-model="referralType" x-bind:disabled="editing" class="size-4 accent-teal-700" />
+                    <input type="radio" name="referralType" value="{{ $type }}" x-model="referralType" x-bind:disabled="editingReferral" class="size-4 accent-teal-700" />
                     {{ $label }}
                 </label>
                 <fieldset aria-label="{{ $label }}" x-bind:disabled="referralType !== @js($type)" class="min-w-0 space-y-2">

@@ -184,6 +184,49 @@ test('changing a referral discharge to outpatient moves the visit only after PCa
     ['khusus', 'pcare_rujuk_khusus'],
 ]);
 
+test('editing a general visit moves it to the selected referral table only after approval', function (string $referral, string $table) {
+    $url = 'https://pcare.example.test/pcare-rest/kunjungan/V1';
+    Http::preventStrayRequests();
+    Http::fake([$url => Http::sequence()->push(['metaData' => ['code' => 422]], 422)->push(['metaData' => ['code' => 200]])]);
+    $context = bridgingWriteContext();
+    if ($referral === 'khusus') {
+        $context['kind']['code'] = 'HDL';
+        $context['subspecialist'] = null;
+    }
+    $source = $context['identity'] + [
+        'noKunjungan' => 'K-01', 'noKartu' => $context['card'], 'tglDaftar' => '2026-11-28',
+        'kdPoli' => '001', 'nmPoli' => 'Umum', 'kdStatusPulang' => '3', 'nmStatusPulang' => 'Berobat Jalan',
+    ];
+    DB::connection('khanza')->table('pcare_kunjungan_umum')->insert($source);
+    $edit = ['table' => 'pcare_kunjungan_umum', 'number' => 'K-01', 'date' => '2026-11-28', 'statusCode' => '3'];
+    $submit = fn () => app(SavePcareBridging::class)->submit(bridgingWriteInput(), $context, true, $referral, 3, '', $edit);
+
+    expect($submit)->toThrow(ValidationException::class);
+    $this->assertDatabaseHas('pcare_kunjungan_umum', $source, 'khanza');
+    $this->assertDatabaseCount($table, 0, 'khanza');
+
+    expect($submit())->toBe('Kunjungan PCare berhasil diubah menjadi rujukan.');
+    $this->assertDatabaseCount('pcare_kunjungan_umum', 0, 'khanza');
+    $this->assertDatabaseHas($table, ['no_rawat' => $source['no_rawat'], 'noKunjungan' => 'K-01', 'kdStatusPulang' => '4', 'kdTACC' => '3'], 'khanza');
+    Http::assertSentCount(2);
+    Http::assertSent(function (Request $request) use ($url, $referral): bool {
+        $payload = json_decode($request->body(), true);
+
+        return $request->method() === 'PUT' && $request->url() === $url && $payload['noKunjungan'] === 'K-01'
+            && $payload['kdStatusPulang'] === '4' && $payload['kdTacc'] === 3
+            && ! array_key_exists('tglDaftar', $payload) && ! array_key_exists('kdPoli', $payload)
+            && match ($referral) {
+                'subspesialis' => $payload['rujukLanjut']['subSpesialis']['kdSubSpesialis1'] === '8',
+                'khusus' => $payload['rujukLanjut']['khusus']['kdKhusus'] === 'HDL',
+                default => $payload['rujukLanjut']['khusus']['kdKhusus'] === 'THA',
+            };
+    });
+})->with([
+    ['subspesialis', 'pcare_rujuk_subspesialis'],
+    ['khusus', 'pcare_rujuk_khusus'],
+    ['thalassemia-hemofilia', 'pcare_rujuk_khusus'],
+]);
+
 test('PCare records registration only and later resumes with one visit POST', function () {
     Http::preventStrayRequests();
     Http::fake([

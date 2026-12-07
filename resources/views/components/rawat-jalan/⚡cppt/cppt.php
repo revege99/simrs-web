@@ -516,6 +516,10 @@ new class extends Component
         ];
         $this->bridgingParticipant = ['card' => (string) $record->noKartu];
         $this->referralDate = (string) ($record->tglEstRujuk ?? '');
+        if ($referral === null) {
+            $this->referralDate = max($this->examDate, (string) $record->tglDaftar);
+            $this->referralFacility = ['code' => '9', 'name' => 'AMBULAN'];
+        }
         if ($referral === 'subspesialis') {
             $this->referralSubspecialist = ['code' => (string) $record->kdSubSpesialis, 'name' => (string) $record->nmSubSpesialis];
             $this->referralFacility = filled($record->kdSarana ?? null)
@@ -582,12 +586,18 @@ new class extends Component
         $this->persistPcareBridging($input, $withVisit, $referral, $tacc, $reason, $writer);
     }
 
-    public function preparePcareBridgingEdit(array $input, string $tacc, string $reason): void
+    public function preparePcareBridgingEdit(array $input, string $tacc, string $reason, ?string $referral = null): void
     {
         abort_unless($this->section === 'bridging' && $this->bridgingFormOpen && $this->editingBridgingVisit !== null, 404);
         abort_unless($this->canSavePcareBridging, 403);
 
-        $this->pendingBridgingEdit = ['input' => $input, 'tacc' => $tacc, 'reason' => $reason];
+        $referral ??= $this->editingBridgingVisit['referral'];
+        if ($referral === '') {
+            $this->toastBridgingFailure('Pilih jenis rujukan terlebih dahulu.');
+
+            return;
+        }
+        $this->pendingBridgingEdit = ['input' => $input, 'tacc' => $tacc, 'reason' => $reason, 'referral' => $referral];
         $this->modal('cppt-bridging-edit-confirmation')->show();
     }
 
@@ -605,9 +615,9 @@ new class extends Component
             && $this->pendingBridgingEdit !== null, 404);
         abort_unless($this->canSavePcareBridging, 403);
 
-        ['input' => $input, 'tacc' => $tacc, 'reason' => $reason] = $this->pendingBridgingEdit;
+        ['input' => $input, 'tacc' => $tacc, 'reason' => $reason, 'referral' => $referral] = $this->pendingBridgingEdit;
         $this->cancelPcareBridgingEdit();
-        $this->persistPcareBridging($input, true, $this->editingBridgingVisit['referral'], $tacc, $reason, $writer);
+        $this->persistPcareBridging($input, true, $referral, $tacc, $reason, $writer);
     }
 
     private function persistPcareBridging(array $input, bool $withVisit, ?string $referral, string $tacc, string $reason, SavePcareBridging $writer): void
@@ -631,7 +641,7 @@ new class extends Component
         if ($edit !== null) {
             $record = $this->editableBridgingRecord($edit['type'], $edit['visit']);
             if ($record === null || $record->noKunjungan !== $edit['number'] || (string) $record->noKartu !== $card
-                || ! $withVisit || $referral !== $edit['referral']) {
+                || ! $withVisit || ($edit['referral'] !== null && $referral !== $edit['referral'])) {
                 $this->toastBridgingFailure('Data riwayat atau jenis rujukan berubah. Buka ulang modal edit.');
 
                 return;
@@ -643,13 +653,17 @@ new class extends Component
             return;
         }
         if ($withVisit && $referral === 'subspesialis' && in_array($tacc, ['', '-1', '0'], true)) {
-            foreach ($this->diagnosesRequiringTacc as $field => $code) {
-                $diagnosis = $input[$field] ?? null;
-                if (is_string($diagnosis) && strcasecmp(trim($diagnosis), $code) === 0) {
-                    $this->toastBridgingFailure('Diagnosa pasien membutuhkan TACC.');
+            try {
+                $requiresTacc = $this->requiresReferralTacc($input, $edit !== null && $edit['referral'] === null);
+            } catch (Throwable) {
+                $this->toastBridgingFailure('Referensi diagnosa PCare belum dapat diperiksa. Coba lagi sebelum mengirim rujukan.');
 
-                    return;
-                }
+                return;
+            }
+            if ($requiresTacc) {
+                $this->toastBridgingFailure('Diagnosa pasien membutuhkan TACC.');
+
+                return;
             }
         }
         $prefill = $this->bridgingPrefill;
@@ -700,6 +714,29 @@ new class extends Component
     private function toastBridgingFailure(string $message): void
     {
         Flux::toast(heading: 'Bridging belum tersimpan', text: $message, variant: 'danger');
+    }
+
+    private function requiresReferralTacc(array $input, bool $checkPcare): bool
+    {
+        foreach (['kode-diagnosa-1', 'kode-diagnosa-2', 'kode-diagnosa-3'] as $field) {
+            $code = $input[$field] ?? null;
+            if (! is_string($code) || blank($code) || mb_strlen(trim($code)) > 10) {
+                continue;
+            }
+            $code = trim($code);
+            if (strcasecmp($code, $this->diagnosesRequiringTacc[$field] ?? '') === 0) {
+                return true;
+            }
+            if ($checkPcare) {
+                foreach (app(PcareClient::class)->diagnosisReferences($code) as $diagnosis) {
+                    if (strcasecmp($diagnosis['code'], $code) === 0 && ($diagnosis['nonSpesialis'] ?? null) === true) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     public function loadReferralSpecialists(PcareClient $pcare): void
