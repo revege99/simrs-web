@@ -248,7 +248,10 @@ test('a signed-in doctor uses Next across clinics regardless of visible rows', f
     $this->assertDatabaseHas('antripoli', ['no_rawat' => $two, 'kd_dokter' => 'D1', 'kd_poli' => 'ALT'], 'khanza');
     $page->call('prepareCall', 'next')->assertSet('callSelection.visit', $four)->call('confirmCall', 'hadir');
     $this->assertDatabaseHas('antripoli', ['no_rawat' => $four, 'kd_dokter' => 'D1', 'kd_poli' => 'ALT'], 'khanza');
-    $page->call('prepareCall', 'next')->assertSet('callSelection', null);
+    $page->call('prepareCall', 'next')->assertSet('callSelection', null)->assertHasNoErrors('queueCall')
+        ->assertDispatched('toast-show', slots: [
+            'text' => 'Tidak ada pasien yang bisa dipanggil pada antrean ini.', 'heading' => 'Antrean kosong',
+        ]);
     Http::assertSentCount(2);
     Http::assertSent(fn (Request $request): bool => $request['nomorkartu'] === '0000000000002' && $request['kodepoli'] === '002');
 });

@@ -179,7 +179,7 @@ new class extends Component
             return;
         }
         if ($candidate === null) {
-            $this->addError('queueCall', 'Tidak ada pasien yang bisa dipanggil pada antrean ini.');
+            Flux::toast(heading: 'Antrean kosong', text: 'Tidak ada pasien yang bisa dipanggil pada antrean ini.', variant: 'danger');
 
             return;
         }
