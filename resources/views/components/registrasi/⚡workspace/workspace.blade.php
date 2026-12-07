@@ -4,6 +4,7 @@
 >
     @php($canManageVisits = auth()->user()->can('manage-khanza-registration'))
     @php($canCreateDeletePatients = auth()->user()->can('create-delete-khanza-patients'))
+    @php($canEditPatients = auth()->user()->can('edit-khanza-patients'))
     @php($canOpenVisit = $canManageVisits || auth()->user()->khanza_doctor_code !== null)
     <div class="mx-[13px] flex min-h-0 flex-1 flex-col gap-2 sm:mx-[21px]">
         @include('components.registrasi.registration-form')
@@ -160,7 +161,7 @@
                             <flux:table.column>Tempat Lahir</flux:table.column>
                             <flux:table.column>Tgl. Lahir</flux:table.column>
                             <flux:table.column>Nama Ibu</flux:table.column>
-                            @if ($canManageVisits)
+                            @if ($canEditPatients)
                                 <flux:table.column align="end" sticky>Aksi</flux:table.column>
                             @endif
                         </flux:table.columns>
@@ -188,7 +189,7 @@
                                     <flux:table.cell>{{ $patient->tmp_lahir ?: '—' }}</flux:table.cell>
                                     <flux:table.cell>{{ $patient->tgl_lahir ?: '—' }}</flux:table.cell>
                                     <flux:table.cell>{{ $patient->nm_ibu ?: '—' }}</flux:table.cell>
-                                    @if ($canManageVisits)
+                                    @if ($canEditPatients)
                                         <flux:table.cell align="end" sticky class="bg-white dark:bg-zinc-900">
                                             <flux:button type="button" size="xs" icon="pencil-square" variant="ghost"
                                                 :aria-label="'Edit pasien '.$patient->no_rkm_medis" wire:click.stop="beginPatientForm(@js($patient->no_rkm_medis))"
@@ -198,7 +199,7 @@
                                 </flux:table.row>
                             @empty
                                 <flux:table.row>
-                                    <flux:table.cell :colspan="8 + (int) $canCreateDeletePatients + (int) $canManageVisits" class="py-5">Pasien tidak ditemukan.</flux:table.cell>
+                                    <flux:table.cell :colspan="8 + (int) $canCreateDeletePatients + (int) $canEditPatients" class="py-5">Pasien tidak ditemukan.</flux:table.cell>
                                 </flux:table.row>
                             @endforelse
                         </flux:table.rows>

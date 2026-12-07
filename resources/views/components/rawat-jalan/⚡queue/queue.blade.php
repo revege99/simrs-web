@@ -38,18 +38,24 @@
             <flux:table.rows>
                 @php($canViewBilling = auth()->user()->can('view-khanza-outpatient-billing'))
                 @forelse ($visits as $visit)
-                    @php($paid = $visit->status_bayar === 'Sudah Bayar')
+                    @php($cancelled = $visit->stts === 'Batal')
+                    @php($paid = ! $cancelled && $visit->status_bayar === 'Sudah Bayar')
                     @php($bpjs = strtoupper(trim((string) $visit->kd_pj)) === 'BPJ' || strtoupper(trim((string) $visit->png_jawab)) === 'BPJS')
                     @php($hasProlanis = filled($visit->peserta_prolanis))
                     @php($hasPrb = filled($visit->peserta_prb))
                     @php($rowText = match (true) {
-                            $hasProlanis && $hasPrb => $paid ? 'text-red-300' : ($bpjs ? 'text-red-700' : 'text-red-700 dark:text-red-300'),
-                            $hasProlanis => $paid ? 'text-green-300' : ($bpjs ? 'text-green-700' : 'text-green-700 dark:text-green-300'),
+                            $hasProlanis && $hasPrb => $paid ? 'text-red-300' : ($bpjs || $cancelled ? 'text-red-700' : 'text-red-700 dark:text-red-300'),
+                            $hasProlanis => $paid ? 'text-green-300' : ($bpjs || $cancelled ? 'text-green-700' : 'text-green-700 dark:text-green-300'),
                             $paid => 'text-white',
-                            $bpjs => 'text-black',
+                            $bpjs || $cancelled => 'text-black',
                             default => 'text-black dark:text-white',
                     })
-                    @php($rowBackground = $paid ? 'bg-black!' : ($bpjs ? 'bg-[#E0F5E9]!' : ''))
+                    @php($rowBackground = match (true) {
+                            $cancelled => 'bg-amber-50!',
+                            $paid => 'bg-black!',
+                            $bpjs => 'bg-[#E0F5E9]!',
+                            default => '',
+                    })
                     <flux:table.row wire:key="outpatient-{{ $visit->no_rawat }}" class="{{ $rowBackground }} {{ $rowText }} [&>[data-flux-cell]]:text-inherit!">
                         @can('view-khanza-cppt')
                             <flux:table.cell>

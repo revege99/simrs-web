@@ -205,8 +205,9 @@ test('authorized staff can create a general patient in the picker and confirm de
         'kabupatenpj' => 'HUMBANG HASUNDUTAN', 'kecamatanpj' => 'LINTONG NIHUTA', 'kelurahanpj' => 'SIBUNTUON',
     ], 'khanza');
 
-    if ($profile === []) {
-        $picker->call('beginPatientForm', '00-00-08')
+    if ($profile === [] || isset($profile['khanza_doctor_code'])) {
+        $picker->assertSee('Edit pasien 00-00-08')
+            ->call('beginPatientForm', '00-00-08')
             ->assertSet('patientForm.nm_pasien', 'Pasien Umum Uji')
             ->assertSee('SIBUNTUON')
             ->set('patientForm.nm_pasien', 'Nama Diperbarui')

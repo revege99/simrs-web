@@ -48,6 +48,9 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('create-delete-khanza-patients', fn (User $user): bool => $user->can('manage-khanza-registration')
             || $user->can('view-khanza-cppt'));
 
+        Gate::define('edit-khanza-patients', fn (User $user): bool => $user->can('manage-khanza-registration')
+            || ($user->hasVerifiedEmail() && $user->khanza_doctor_code !== null));
+
         Gate::define('view-khanza-outpatient-billing', function (User $user): bool {
             if (! $user->hasVerifiedEmail()) {
                 return false;

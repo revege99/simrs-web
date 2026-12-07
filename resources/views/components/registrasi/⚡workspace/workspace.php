@@ -589,7 +589,7 @@ new class extends Component
 
     public function beginPatientForm(ManageRegistrationPatients $writer, ?string $number = null): void
     {
-        Gate::authorize($number === null ? 'create-delete-khanza-patients' : 'manage-khanza-registration');
+        Gate::authorize($number === null ? 'create-delete-khanza-patients' : 'edit-khanza-patients');
         abort_unless($this->patientSearchOpen, 404);
         try {
             if ($this->patientFormOptions === null) {
@@ -654,7 +654,7 @@ new class extends Component
 
     public function savePatient(ManageRegistrationPatients $writer, KioskRegions $regions): void
     {
-        Gate::authorize($this->editingPatientNumber === null ? 'create-delete-khanza-patients' : 'manage-khanza-registration');
+        Gate::authorize($this->editingPatientNumber === null ? 'create-delete-khanza-patients' : 'edit-khanza-patients');
         abort_unless($this->patientSearchOpen && $this->patientFormOpen, 404);
         $editing = $this->editingPatientNumber !== null;
         try {
