@@ -254,11 +254,17 @@ test('bridging logs filter by the selected Jakarta calendar day', function (): v
         ]);
     }
 
+    $reference = DB::table('bridging_logs')->where('operation', 'Log Hari Berikutnya')->value('reference');
+
     Livewire::test('menu.bridging-log')
-        ->assertSet('logDate', '2026-12-08')
+        ->assertSet('appliedDates', ['2026-12-08', '2026-12-08'])
         ->assertSeeInOrder(['Log Akhir Hari', 'Log Awal Hari'])
         ->assertDontSee('Log Kemarin')->assertDontSee('Log Hari Berikutnya')
-        ->set('logDate', '2026-12-09')->assertSee('Log Hari Berikutnya')->assertDontSee('Log Akhir Hari');
+        ->set('endDate', '2026-12-09')->assertDontSee('Log Hari Berikutnya')
+        ->call('applyDateFilter')->assertSee('Log Hari Berikutnya')->assertSee('Log Akhir Hari')
+        ->set('reference', $reference)->assertSee('Log Hari Berikutnya')->assertDontSee('Log Akhir Hari')
+        ->set('endDate', '2026-12-07')->call('applyDateFilter')->assertDispatched('toast-show')
+        ->assertSet('appliedDates', ['2026-12-08', '2026-12-09']);
 });
 
 test('NIK lookup uses its own endpoint and logs failure without leaking upstream messages', function () {

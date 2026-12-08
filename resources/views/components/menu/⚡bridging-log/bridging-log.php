@@ -2,9 +2,11 @@
 
 use App\Actions\PcareClient;
 use Carbon\CarbonImmutable;
+use Flux\Flux;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Renderless;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -15,11 +17,17 @@ new class extends Component
 
     public string $reference = '';
 
-    public string $logDate = '';
+    public string $startDate = '';
+
+    public string $endDate = '';
+
+    #[Locked]
+    public array $appliedDates = [];
 
     public function mount(): void
     {
-        $this->logDate = now('Asia/Jakarta')->toDateString();
+        $this->startDate = $this->endDate = now('Asia/Jakarta')->toDateString();
+        $this->appliedDates = [$this->startDate, $this->endDate];
     }
 
     public function boot(): void
@@ -33,8 +41,19 @@ new class extends Component
         $this->resetPage();
     }
 
-    public function updatedLogDate(): void
+    public function applyDateFilter(): void
     {
+        $dates = validator(
+            ['start' => $this->startDate, 'end' => $this->endDate],
+            ['start' => ['required', 'date_format:Y-m-d'], 'end' => ['required', 'date_format:Y-m-d', 'after_or_equal:start']],
+        );
+        if ($dates->fails()) {
+            Flux::toast(heading: 'Periksa rentang tanggal', text: 'Isi kedua tanggal dan pastikan tanggal akhir sama dengan atau setelah tanggal awal.', variant: 'danger');
+
+            return;
+        }
+
+        $this->appliedDates = [$this->startDate, $this->endDate];
         $this->resetPage();
     }
 
@@ -62,20 +81,16 @@ new class extends Component
     public function entries(): Paginator
     {
         $reference = substr(trim($this->reference), 0, 36);
+        [$startDate, $endDate] = $this->appliedDates;
+        $start = CarbonImmutable::parse($startDate, 'Asia/Jakarta')->startOfDay()->utc();
+        $end = CarbonImmutable::parse($endDate, 'Asia/Jakarta')->startOfDay()->addDay()->utc();
 
-        $query = DB::table('bridging_logs as log')
+        return DB::table('bridging_logs as log')
             ->leftJoin('users as operator', 'operator.id', '=', 'log.user_id')
             ->select('log.*', 'operator.name as operator_name')
-            ->when($reference !== '', fn ($query) => $query->whereLike('log.reference', $reference.'%'));
-
-        if (validator(['date' => $this->logDate], ['date' => ['required', 'date_format:Y-m-d']])->passes()) {
-            $start = CarbonImmutable::parse($this->logDate, 'Asia/Jakarta')->startOfDay();
-            $query->where('log.created_at', '>=', $start->utc())
-                ->where('log.created_at', '<', $start->addDay()->utc());
-        } else {
-            $query->whereRaw('1 = 0');
-        }
-
-        return $query->orderByDesc('log.created_at')->orderByDesc('log.id')->simplePaginate(15);
+            ->when($reference !== '', fn ($query) => $query->whereLike('log.reference', $reference.'%'))
+            ->where('log.created_at', '>=', $start)
+            ->where('log.created_at', '<', $end)
+            ->orderByDesc('log.created_at')->orderByDesc('log.id')->simplePaginate(15);
     }
 };

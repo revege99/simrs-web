@@ -2,11 +2,17 @@
 <section class="visit-list-panel" aria-labelledby="bridging-log-title">
     <div class="visit-list-toolbar">
         <h1 id="bridging-log-title" class="text-section-title font-semibold">Log Bridging</h1>
-        <div class="compact-form flex w-full flex-wrap items-center gap-2 sm:w-auto">
-            <label for="bridging-log-date" class="text-xs font-medium">Tanggal</label>
-            <flux:input id="bridging-log-date" type="date" wire:model.live.change="logDate" class="w-auto!" />
-            <flux:input type="search" aria-label="Cari referensi" placeholder="Cari ID referensi" wire:model.live.debounce.300ms="reference" maxlength="36" class="w-full! sm:w-60!" />
-        </div>
+        <form wire:submit="applyDateFilter" aria-label="Filter Log Bridging" class="compact-form flex flex-wrap items-center gap-2" novalidate>
+            <flux:input type="search" aria-label="Cari referensi" placeholder="Cari ID referensi" wire:model.live.debounce.300ms="reference" maxlength="36"
+                x-on:keydown.enter="if (! $event.isComposing) $event.preventDefault()" class="w-48!" />
+            <div role="group" aria-labelledby="bridging-log-period" class="flex max-w-full items-center gap-1.5">
+                <span id="bridging-log-period" class="shrink-0 text-compact-table font-[550]">Tgl.</span>
+                <flux:input type="date" aria-label="Tanggal awal" wire:model="startDate" class="w-[8.25rem]! min-w-0" required />
+                <span aria-hidden="true">-</span>
+                <flux:input type="date" aria-label="Tanggal akhir" wire:model="endDate" class="w-[8.25rem]! min-w-0" required />
+            </div>
+            <flux:button type="submit" size="xs" icon="check" aria-label="Terapkan filter tanggal" title="Terapkan filter tanggal" class="size-[30px]! enabled:cursor-pointer" />
+        </form>
     </div>
     @php($entries = $this->entries)
     <ul class="divide-y divide-workspace-line text-xs dark:divide-zinc-700">
