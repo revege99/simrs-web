@@ -3,18 +3,15 @@
 use App\Actions\PcareClient;
 use Carbon\CarbonImmutable;
 use Flux\Flux;
-use Illuminate\Pagination\Paginator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Renderless;
 use Livewire\Component;
-use Livewire\WithPagination;
 
 new class extends Component
 {
-    use WithPagination;
-
     public string $reference = '';
 
     public string $startDate = '';
@@ -36,11 +33,6 @@ new class extends Component
         abort_unless($user?->hasVerifiedEmail() && $user->khanza_admin, 403);
     }
 
-    public function updatedReference(): void
-    {
-        $this->resetPage();
-    }
-
     public function applyDateFilter(): void
     {
         $dates = validator(
@@ -54,7 +46,6 @@ new class extends Component
         }
 
         $this->appliedDates = [$this->startDate, $this->endDate];
-        $this->resetPage();
     }
 
     #[Renderless]
@@ -78,7 +69,7 @@ new class extends Component
     }
 
     #[Computed]
-    public function entries(): Paginator
+    public function entries(): Collection
     {
         $reference = substr(trim($this->reference), 0, 36);
         [$startDate, $endDate] = $this->appliedDates;
@@ -91,6 +82,6 @@ new class extends Component
             ->when($reference !== '', fn ($query) => $query->whereLike('log.reference', $reference.'%'))
             ->where('log.created_at', '>=', $start)
             ->where('log.created_at', '<', $end)
-            ->orderByDesc('log.created_at')->orderByDesc('log.id')->simplePaginate(15);
+            ->orderByDesc('log.created_at')->orderByDesc('log.id')->get();
     }
 };

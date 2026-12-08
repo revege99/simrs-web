@@ -254,6 +254,14 @@ test('bridging logs filter by the selected Jakarta calendar day', function (): v
         ]);
     }
 
+    for ($index = 1; $index <= 15; $index++) {
+        DB::table('bridging_logs')->insert([
+            'reference' => (string) Str::uuid(), 'service' => 'PCare', 'operation' => 'Log Tambahan '.$index,
+            'method' => 'GET', 'url' => 'https://pcare.example.test', 'headers' => '{}', 'outcome' => 'success',
+            'duration_ms' => 1, 'created_at' => '2026-12-08 08:00:00',
+        ]);
+    }
+
     $reference = DB::table('bridging_logs')->where('operation', 'Log Hari Berikutnya')->value('reference');
 
     Livewire::test('menu.bridging-log')

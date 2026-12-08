@@ -15,7 +15,7 @@
         </form>
     </div>
     @php($entries = $this->entries)
-    <ul class="divide-y divide-workspace-line text-xs dark:divide-zinc-700">
+    <ul class="min-h-0 flex-1 divide-y divide-workspace-line overflow-y-auto overscroll-contain text-xs dark:divide-zinc-700">
         @forelse ($entries as $entry)
             @php($loggedAt = \Carbon\CarbonImmutable::parse($entry->created_at, 'UTC')->setTimezone('Asia/Jakarta'))
             <li wire:key="bridging-log-{{ $entry->id }}">
@@ -96,5 +96,4 @@
             <li class="px-4 py-3">Belum ada log yang cocok.</li>
         @endforelse
     </ul>
-    <flux:pagination :paginator="$entries" class="px-4" />
 </section>
