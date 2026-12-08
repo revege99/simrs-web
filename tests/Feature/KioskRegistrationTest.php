@@ -43,6 +43,10 @@ beforeEach(function (): void {
         $table->string('peserta_prolanis')->nullable();
         $table->string('peserta_prb')->nullable();
     });
+    $schema->create('sumber_antrean', function (Blueprint $table): void {
+        $table->string('no_rawat', 17)->primary();
+        $table->enum('sumber', ['MJKN', 'Bridging']);
+    });
     $migration = require glob(database_path('migrations/*create_kiosk_online_registrations_table.php'))[0];
     DB::usingConnection('khanza', function () use ($migration): void {
         Schema::clearResolvedInstance('db.schema');
@@ -170,6 +174,8 @@ test('online registration posts once before saving the Khanza visit and reuses t
     $this->assertDatabaseHas('registrasi_prolanis', ['no_rawat' => '2026/11/26/000001', 'peserta_prolanis' => 'DM'], 'khanza');
     $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk();
     $this->postJson(route('kiosk.register'), kioskChoice())->assertOk()->assertJsonPath('existing', true);
+    $this->assertDatabaseHas('sumber_antrean', ['no_rawat' => '2026/11/26/000001', 'sumber' => 'Bridging'], 'khanza');
+    $this->assertDatabaseCount('sumber_antrean', 1, 'khanza');
     Http::assertSentCount(1);
     $logs = DB::table('bridging_logs')->where('operation', 'Anjungan Kunjungan Online');
     expect($logs->count())->toBe(1);
@@ -194,6 +200,7 @@ test('an uncertain PCare outcome is held without a second POST or a local visit'
     $this->postJson(route('kiosk.register'), kioskChoice())->assertUnprocessable();
     $this->postJson(route('kiosk.register'), kioskChoice())->assertUnprocessable();
     $this->assertDatabaseCount('reg_periksa', 0, 'khanza');
+    $this->assertDatabaseCount('sumber_antrean', 0, 'khanza');
     $this->assertDatabaseHas('kiosk_online_registrations', ['state' => 'uncertain', 'no_rawat' => null], 'khanza');
     $this->assertDatabaseHas('bridging_logs', ['operation' => 'Anjungan Kunjungan Online', 'outcome' => 'uncertain', 'http_status' => 502]);
     Http::assertSentCount(1);
@@ -205,6 +212,7 @@ test('a scheduled kiosk visit uses the local schedule without posting to PCare',
     $this->postJson(route('kiosk.selection'))->assertOk()->assertJsonPath('polis.0.kd_poli', 'U01');
     $this->postJson(route('kiosk.register'), kioskChoice())->assertOk();
     $this->assertDatabaseHas('reg_periksa', ['no_rawat' => '2026/11/26/000001', 'stts' => 'Belum'], 'khanza');
+    $this->assertDatabaseHas('sumber_antrean', ['no_rawat' => '2026/11/26/000001', 'sumber' => 'Bridging'], 'khanza');
     Http::assertNothingSent();
 });
 

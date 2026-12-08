@@ -99,6 +99,7 @@ class KioskRegistration
                     'registrationTime' => $now->format('H:i:s'), 'medicalRecordNumber' => $rm, 'doctorCode' => $doctor,
                     'clinicCode' => $poli, 'guarantor' => $patient->nm_pasien, 'payerCode' => $choice['kd_pj'],
                 ]);
+                $db->table('sumber_antrean')->insert(['no_rawat' => $noRawat, 'sumber' => 'Bridging']);
             }
 
             if ($key !== null) {
