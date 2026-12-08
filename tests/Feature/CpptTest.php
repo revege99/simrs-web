@@ -449,7 +449,9 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         ->assertHasNoErrors()->assertDispatched('toast-show', slots: ['text' => 'Pendaftaran PCare tersimpan.'])
         ->assertSet('bridgingFormOpen', false)->assertDontSee('Pemeriksaan Fisik')->assertSet('referralSubspecialist', null)
         ->call('openBridgingForm')->assertSet('bridgingParticipant', null)
-        ->assertSee('Data peserta yang cocok tidak ditemukan di PCare.')
+        ->assertSet('bridgingFormOpen', false)
+        ->assertDispatched('toast-show', slots: ['text' => 'Data peserta yang cocok tidak ditemukan di PCare.', 'heading' => 'Data Bridging belum dapat dibuka'])
+        ->assertDontSee('Data peserta yang cocok tidak ditemukan di PCare.')
         ->assertDontSee('PEKERJA MANDIRI')
         ->call('closeBridgingForm')
         ->set('bridgingStartDate', '2026-11-23')->set('bridgingEndDate', '2026-11-23')
@@ -457,6 +459,15 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         ->assertSee('RIWAYAT-KHUSUS')->assertDontSee('RIWAYAT-SPESIALIS')->assertDontSee('RIWAYAT-UMUM')
         ->set('bridgingEndDate', '2026-11-22')
         ->call('filterBridgingHistory')->assertHasErrors(['bridgingEndDate' => 'after_or_equal']);
+
+    $pcare = $this->mock(PcareClient::class);
+    $pcare->shouldReceive('bridgingParticipant')->once()->with('0000000000001')->andThrow(new RuntimeException('Lookup PCare gagal.'));
+    $page->call('openBridgingForm')->assertSet('bridgingFormOpen', false)
+        ->assertDispatched('toast-show', slots: ['text' => 'Pengecekan peserta PCare gagal. Silakan coba lagi atau periksa Log Bridging.', 'heading' => 'Data Bridging belum dapat dibuka']);
+
+    $db->table('pasien')->where('no_rkm_medis', '000001')->update(['no_peserta' => '123']);
+    $page->call('openBridgingForm')->assertSet('bridgingFormOpen', false)
+        ->assertDispatched('toast-show', slots: ['text' => 'No. Peserta pasien belum tersedia atau bukan 13 digit.', 'heading' => 'Data Bridging belum dapat dibuka']);
 });
 
 test('CPPT opens iCare for the signed-in doctor using the scoped patient and doctor credentials', function () {

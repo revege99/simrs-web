@@ -100,7 +100,8 @@ test('the standalone kiosk opens for guests and verifies a membership identifier
         ->assertDontSee('Peserta Uji');
     $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk()->assertJsonPath('participant.nama', 'Peserta Uji')
         ->assertJsonPath('participant.jenis_kelamin', 'Perempuan')->assertJsonMissingPath('selection')
-        ->assertJsonPath('participant.fktp_kode', 'P01')->assertJsonMissingPath('participant.tanggal_lahir')->assertDontSee('1980-01-01')->assertDontSee('1111111111111111')->assertDontSee('0000000000001');
+        ->assertJsonPath('participant.fktp_kode', 'P01')->assertJsonMissingPath('participant.tanggal_lahir')->assertDontSee('1980-01-01')
+        ->assertJsonPath('participant.nik', '1111111111111111')->assertJsonPath('participant.kartu', '0000000000001');
 });
 
 test('kiosk requests stay under the Apache installation path', function (): void {
@@ -140,9 +141,13 @@ test('kiosk uses the searched NIK when PCare omits it but rejects a different NI
         $participant + ['noKTP' => '', 'nik' => '2222222222222222'],
     );
     $input = ['mode' => 'scheduled', 'jenis' => 'nik', 'nomor' => $nik];
+    DB::connection('khanza')->table('pasien')->where('no_rkm_medis', '000001')->update(['no_peserta' => '0000000000002']);
 
     $this->postJson(route('kiosk.lookup'), $input)->assertOk()->assertJsonPath('rm', '000001');
+    $this->assertDatabaseHas('pasien', ['no_rkm_medis' => '000001', 'no_ktp' => $nik, 'no_peserta' => '0000000000001'], 'khanza');
+    DB::connection('khanza')->table('pasien')->where('no_rkm_medis', '000001')->update(['no_ktp' => '3333333333333333']);
     $this->postJson(route('kiosk.lookup'), $input)->assertOk()->assertJsonPath('rm', '000001');
+    $this->assertDatabaseHas('pasien', ['no_rkm_medis' => '000001', 'no_ktp' => $nik], 'khanza');
     $this->postJson(route('kiosk.lookup'), $input)->assertUnprocessable()->assertJsonPath('message', 'Nomor identitas tidak cocok.');
     $this->postJson(route('kiosk.lookup'), $input)->assertUnprocessable()->assertJsonPath('message', 'Nomor identitas tidak cocok.');
 });
@@ -150,19 +155,24 @@ test('kiosk uses the searched NIK when PCare omits it but rejects a different NI
 test('both kiosk tabs find a unique medical record by verified card or NIK despite outdated local details', function (): void {
     $patients = DB::connection('khanza')->table('pasien');
     $patient = (clone $patients)->where('no_rkm_medis', '000001');
-    $patient->update(['tgl_lahir' => '1980-01-02']);
+    $patient->update(['tgl_lahir' => '1980-01-02', 'no_ktp' => '3333333333333333']);
 
     $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk()->assertJsonPath('rm', '000001');
+    $this->assertDatabaseHas('pasien', ['no_rkm_medis' => '000001', 'no_ktp' => '1111111111111111', 'no_peserta' => '0000000000001'], 'khanza');
     $this->postJson(route('kiosk.lookup'), kioskLookupData('scheduled'))->assertOk()->assertJsonPath('rm', '000001');
 
     $patient->update(['no_peserta' => '0000000000002']);
     $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk()->assertJsonPath('rm', '000001');
+    $this->assertDatabaseHas('pasien', ['no_rkm_medis' => '000001', 'no_peserta' => '0000000000001'], 'khanza');
 
+    $patient->update(['no_peserta' => '0000000000002']);
     $patients->insert(array_replace((array) $patient->first(), [
         'no_rkm_medis' => '000002', 'no_ktp' => '2222222222222222', 'no_peserta' => '0000000000001',
     ]));
     $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk()->assertJsonPath('rm', null)
         ->assertSee('Data pasien perlu disesuaikan oleh petugas.');
+    $this->assertDatabaseHas('pasien', ['no_rkm_medis' => '000001', 'no_peserta' => '0000000000002'], 'khanza');
+    $this->assertDatabaseHas('pasien', ['no_rkm_medis' => '000002', 'no_ktp' => '2222222222222222'], 'khanza');
     $this->postJson(route('kiosk.register'), kioskChoice())->assertUnprocessable();
 });
 

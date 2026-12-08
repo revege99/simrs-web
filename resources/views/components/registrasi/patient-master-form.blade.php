@@ -37,8 +37,8 @@
 @endphp
 
 <form wire:key="registration-patient-form-{{ $editingPatientNumber ?? 'new' }}" wire:submit="savePatient" novalidate
-    class="compact-form flex max-h-[calc(100dvh-8rem)] min-h-0 flex-col">
-    <div class="min-h-0 overflow-y-auto overscroll-contain px-1 pb-3">
+    class="compact-form flex min-h-0 flex-1 flex-col">
+    <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 pb-3">
         <div class="grid items-start gap-3 lg:grid-cols-2 lg:gap-x-6">
             @foreach ($columns as $rows)
                 <div class="min-w-0 space-y-1.5">

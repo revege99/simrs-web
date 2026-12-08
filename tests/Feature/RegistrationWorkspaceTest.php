@@ -246,6 +246,9 @@ test('verified staff can search and select patients while keeping edited registr
     addRegistrationPatient('000001', 'Dewi Lestari');
     addRegistrationPatient('000002', 'Bagas Utama');
     $connection = DB::connection('khanza');
+    $connection->table('pasien')->where('no_rkm_medis', '000001')->update([
+        'no_ktp' => '1234567890123456', 'nm_ibu' => 'Siti Rahma',
+    ]);
     $connection->table('dokter')->insert(['kd_dokter' => 'D01', 'nm_dokter' => 'Dokter Demo']);
     $connection->table('penjab')->insert(['kd_pj' => 'P01', 'png_jawab' => 'UMUM']);
 
@@ -278,6 +281,12 @@ test('verified staff can search and select patients while keeping edited registr
         ->set('patientSearch', '000001')
         ->assertSee('Dewi Lestari')
         ->assertDontSee('Bagas Utama')
+        ->set('patientSearch', '000123000001')
+        ->assertSee('Dewi Lestari')->assertDontSee('Bagas Utama')
+        ->set('patientSearch', '1234567890123456')
+        ->assertSee('Dewi Lestari')->assertDontSee('Bagas Utama')
+        ->set('patientSearch', 'rahma')
+        ->assertSee('Dewi Lestari')->assertDontSee('Bagas Utama')
         ->set('patientSearch', 'dewi lestari')
         ->assertSee('type="button"', escape: false)
         ->assertSee('aria-label="Pilih Dewi Lestari, 000001"', escape: false)

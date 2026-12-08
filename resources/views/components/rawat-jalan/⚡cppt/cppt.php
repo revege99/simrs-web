@@ -59,9 +59,6 @@ new class extends Component
     public ?array $bridgingParticipant = null;
 
     #[Locked]
-    public ?string $bridgingParticipantNotice = null;
-
-    #[Locked]
     public array $referralSpecialists = [];
 
     #[Locked]
@@ -472,21 +469,32 @@ new class extends Component
     public function openBridgingForm(PcareClient $pcare): void
     {
         abort_unless($this->section === 'bridging', 404);
+        if ($this->bridgingFormOpen) {
+            $this->modal('cppt-bridging-data')->close();
+        }
         $this->closeBridgingForm();
         $number = trim((string) $this->visit->no_peserta);
-        $this->reset(['bridgingParticipant', 'bridgingParticipantNotice']);
         if (! preg_match('/^[0-9]{13}$/D', $number)) {
-            $this->bridgingParticipantNotice = 'No. Peserta pasien belum tersedia atau bukan 13 digit.';
-        } else {
-            try {
-                $this->bridgingParticipant = $pcare->bridgingParticipant($number);
-                if ($this->bridgingParticipant === null) {
-                    $this->bridgingParticipantNotice = 'Data peserta yang cocok tidak ditemukan di PCare.';
-                }
-            } catch (Throwable) {
-                $this->bridgingParticipantNotice = 'Data peserta belum dapat diperiksa. Tutup modal dan buka kembali untuk mencoba lagi.';
-            }
+            Flux::toast(heading: 'Data Bridging belum dapat dibuka', text: 'No. Peserta pasien belum tersedia atau bukan 13 digit.', variant: 'danger');
+
+            return;
         }
+
+        try {
+            $participant = $pcare->bridgingParticipant($number);
+        } catch (Throwable) {
+            Flux::toast(heading: 'Data Bridging belum dapat dibuka', text: 'Pengecekan peserta PCare gagal. Silakan coba lagi atau periksa Log Bridging.', variant: 'danger');
+
+            return;
+        }
+
+        if ($participant === null) {
+            Flux::toast(heading: 'Data Bridging belum dapat dibuka', text: 'Data peserta yang cocok tidak ditemukan di PCare.', variant: 'danger');
+
+            return;
+        }
+
+        $this->bridgingParticipant = $participant;
         $this->bridgingFormOpen = true;
         $this->referralDate = $this->examDate;
         $this->referralFacility = ['code' => '9', 'name' => 'AMBULAN'];
@@ -565,7 +573,7 @@ new class extends Component
         $this->closeDiagnosisPicker();
         $this->reset('diagnosesRequiringTacc');
         $this->bridgingFormOpen = false;
-        $this->reset(['editingBridgingVisit', 'bridgingParticipant', 'bridgingParticipantNotice', 'referralSpecialists',
+        $this->reset(['editingBridgingVisit', 'bridgingParticipant', 'referralSpecialists',
             'referralSpecialist', 'referralSubspecialists', 'referralSubspecialist',
             'referralFacilities', 'referralFacility', 'referralProvider', 'referralProviders', 'referralDate', 'dischargeStatuses', 'dischargeStatusCare',
             'specialReferralCode', 'specialReferralProviders', 'specialReferralProvider',

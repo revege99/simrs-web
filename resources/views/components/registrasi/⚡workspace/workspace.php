@@ -779,7 +779,10 @@ new class extends Component
                 ->select('no_rkm_medis', 'nm_pasien', 'no_peserta', 'no_ktp', 'alamat', 'tmp_lahir', 'tgl_lahir', 'nm_ibu')
                 ->when($search !== '', fn ($query) => $query->where(fn ($query) => $query
                     ->whereRaw("no_rkm_medis LIKE ? ESCAPE '='", [$pattern.'%'])
-                    ->orWhereRaw("nm_pasien LIKE ? ESCAPE '='", ['%'.$pattern.'%'])))
+                    ->orWhereRaw("nm_pasien LIKE ? ESCAPE '='", ['%'.$pattern.'%'])
+                    ->orWhereRaw("no_peserta LIKE ? ESCAPE '='", [$pattern.'%'])
+                    ->orWhereRaw("no_ktp LIKE ? ESCAPE '='", [$pattern.'%'])
+                    ->orWhereRaw("nm_ibu LIKE ? ESCAPE '='", ['%'.$pattern.'%'])))
                 ->orderBy('nm_pasien')
                 ->orderBy('no_rkm_medis')
                 ->paginate(10, pageName: 'patientPage');

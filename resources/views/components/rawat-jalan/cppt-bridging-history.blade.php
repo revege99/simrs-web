@@ -124,9 +124,6 @@
                 </flux:modal.close>
             </header>
             <div class="min-h-0 flex-1 overflow-auto px-4 py-3">
-                @if ($bridgingParticipantNotice !== null)
-                    <p role="status" class="mb-3 rounded-md bg-amber-50 px-3 py-2 text-compact-table text-amber-900 dark:bg-amber-950 dark:text-amber-200">{{ $bridgingParticipantNotice }}</p>
-                @endif
                 <x-cppt-bridging-form :visit="$visit" :visit-number="$editingBridgingVisit['visit'] ?? $visitNumber" :exam-date="$examDate" :prefill="$this->bridgingPrefill"
                     :participant="$bridgingParticipant" :subspecialist="$referralSubspecialist" :provider="$referralProvider"
                     :special-referral-options="$this->specialReferralOptions" :blood-disorder-options="$this->bloodDisorderOptions" :edit="$editingBridgingVisit" />

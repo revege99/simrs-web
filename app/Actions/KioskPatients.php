@@ -29,12 +29,37 @@ class KioskPatients
         if ($lock) {
             $query->lockForUpdate();
         }
-        $patients = $query->limit(2)->get(['no_rkm_medis']);
+        $patients = $query->limit(2)->get(['no_rkm_medis', 'no_ktp', 'no_peserta']);
         if ($patients->count() > 1) {
             $this->fail('Data pasien perlu disesuaikan oleh petugas.');
         }
 
         return $patients->first();
+    }
+
+    public function findAndSyncIdentity(array $participant): ?object
+    {
+        $db = DB::connection('khanza');
+
+        return $db->transaction(function () use ($db, $participant): ?object {
+            $patient = $this->find($participant, lock: true);
+            if ($patient === null) {
+                return null;
+            }
+
+            $changes = [];
+            if (preg_match('/^\d{16}$/D', $participant['nik']) && (string) $patient->no_ktp !== $participant['nik']) {
+                $changes['no_ktp'] = $participant['nik'];
+            }
+            if ((string) $patient->no_peserta !== $participant['noka']) {
+                $changes['no_peserta'] = $participant['noka'];
+            }
+            if ($changes !== []) {
+                $db->table('pasien')->where('no_rkm_medis', $patient->no_rkm_medis)->update($changes);
+            }
+
+            return $patient;
+        }, attempts: 3);
     }
 
     public function create(array $participant, array $address, string $rm): string

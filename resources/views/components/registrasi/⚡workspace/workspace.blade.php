@@ -110,9 +110,10 @@
 
     <flux:modal name="registration-patient-search" :closable="false" :dismissible="false" :escapable="true" wire:close="closePatientSearch"
         aria-labelledby="registration-patient-search-title"
-        class="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[72rem]! overflow-y-auto overscroll-contain p-4 sm:p-5">
+        class="h-[40rem] max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[72rem]! overflow-hidden! p-4 sm:p-5">
         @if ($patientSearchOpen)
-            <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex h-full min-h-0 flex-col">
+            <div class="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
                 <h2 id="registration-patient-search-title" class="text-section-title font-semibold text-workspace-heading">
                     {{ $patientFormOpen ? ($editingPatientNumber === null ? 'Input RM Baru' : 'Edit Data Pasien') : 'Cari pasien' }}
                 </h2>
@@ -133,9 +134,9 @@
                     Apakah Anda yakin ingin menghapus <strong>{{ count($patientsPendingDelete) }} data pasien</strong> yang dipilih?
                 </x-action-confirmation>
             @else
-            <div wire:key="registration-search-step" class="space-y-3">
-                <div class="compact-form flex flex-wrap items-center gap-2 rounded-lg border border-workspace-line bg-workspace-stripe px-3 py-2 dark:border-zinc-700 dark:bg-zinc-800">
-                    <flux:input id="registration-patient-search" type="search" aria-label="Cari pasien" placeholder="Ketik No. Rekam Medis atau nama"
+            <div wire:key="registration-search-step" class="flex min-h-0 flex-1 flex-col gap-3">
+                <div class="compact-form flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-workspace-line bg-workspace-stripe px-3 py-2 dark:border-zinc-700 dark:bg-zinc-800">
+                    <flux:input id="registration-patient-search" type="search" aria-label="Cari pasien" placeholder="No. RM, nama, No. Kartu, NIK, atau nama ibu"
                         wire:model.live.debounce.300ms="patientSearch" maxlength="75" class="w-full min-w-0 sm:w-1/2" />
                     @if ($canCreateDeletePatients)
                         <flux:button type="button" size="xs" icon="user-plus" variant="primary" wire:click="beginPatientForm"
@@ -148,8 +149,9 @@
 
                 @php($patients = $this->patients)
                 @if ($patients !== null)
-                    <flux:table :paginate="$patients" class="compact-table striped-table table-auto! [&_[data-flux-column]]:py-1 [&_[data-flux-cell]]:h-7 [&_[data-flux-cell]]:py-0.5" aria-labelledby="registration-patient-search-title">
-                        <flux:table.columns>
+                    <flux:table :paginate="$patients" class="compact-table striped-table table-auto! [&_[data-flux-column]]:py-1 [&_[data-flux-cell]]:h-7 [&_[data-flux-cell]]:py-0.5" aria-labelledby="registration-patient-search-title"
+                        container:class="min-h-0 flex-1 [&>ui-table-scroll-area]:min-h-0 [&>ui-table-scroll-area]:flex-1">
+                        <flux:table.columns sticky>
                             @if ($canCreateDeletePatients)
                                 <flux:table.column><span class="sr-only">Pilih untuk dihapus</span></flux:table.column>
                             @endif
@@ -207,6 +209,7 @@
                 @endif
             </div>
             @endif
+            </div>
         @endif
     </flux:modal>
 

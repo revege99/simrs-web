@@ -60,7 +60,7 @@ class KioskController extends Controller
         $notice = null;
         if ($participant['aktif']) {
             try {
-                $rm = $patients->find($participant)?->no_rkm_medis;
+                $rm = $patients->findAndSyncIdentity($participant)?->no_rkm_medis;
                 $this->store($request, ['mode' => $data['mode'], 'participant' => $participant, 'rm' => $rm, 'expires_at' => now()->addMinutes(15)->timestamp]);
             } catch (ValidationException $exception) {
                 $notice = $exception->validator->errors()->first();
@@ -75,8 +75,8 @@ class KioskController extends Controller
             'participant' => [
                 'nama' => $participant['nama'],
                 'aktif' => $participant['aktif'],
-                'kartu' => '•••• '.substr($participant['noka'], -4),
-                'nik' => preg_match('/^\d{16}$/D', $participant['nik']) ? '•••• '.substr($participant['nik'], -4) : null,
+                'kartu' => $participant['noka'],
+                'nik' => preg_match('/^\d{16}$/D', $participant['nik']) ? $participant['nik'] : null,
                 'jenis_kelamin' => match ($participant['jenis_kelamin']) {
                     'L' => 'Laki-laki',
                     'P' => 'Perempuan',
