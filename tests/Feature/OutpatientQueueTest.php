@@ -317,6 +317,36 @@ test('PCare monitoring reads all four stages per visit and distinguishes unavail
         ->and($visits['2026/11/26/000002']->pcare_served)->toBeNull();
 });
 
+test('the PCare visit report combines selected visit types and excludes unmatched visits', function (): void {
+    $this->actingAs(User::factory()->create(['khanza_doctor_code' => 'D01']));
+    $schema = Schema::connection('khanza');
+    $db = DB::connection('khanza');
+    $tables = ['pcare_kunjungan_umum', 'pcare_rujuk_subspesialis', 'pcare_rujuk_khusus'];
+    foreach ($tables as $index => $table) {
+        $number = sprintf('%06d', $index + 1);
+        addOutpatientVisit($number, 'Pasien Jenis '.$index, 'D01');
+        $schema->create($table, function (Blueprint $table): void {
+            $table->string('no_rawat');
+            $table->string('noKunjungan');
+        });
+        $db->table($table)->insert(['no_rawat' => '2026/11/26/'.$number, 'noKunjungan' => 'PC-'.$number]);
+    }
+    addOutpatientVisit('000004', 'Pasien Tanpa PCare', 'D01');
+
+    $this->get(route('dashboard'))->assertOk()->assertSee('Kunjungan PCare');
+    $this->get(route('menu.show', 'kunjungan-pcare'))->assertOk()->assertSee('Jenis Kunjungan');
+
+    Livewire::test('menu.waktu-tunggu-pcare', ['monitoring' => true, 'visitReport' => true])
+        ->assertSee('No. Kunjungan')->assertDontSee('Ambil Antrean')->assertDontSee('Pelayanan')
+        ->assertSee('PC-000001')->assertSee('PC-000002')->assertSee('PC-000003')
+        ->assertSee('Pasien Jenis 0')->assertSee('Pasien Jenis 1')->assertSee('Pasien Jenis 2')
+        ->assertDontSee('Pasien Tanpa PCare')
+        ->set('selectedVisitTypes', [$tables[0], $tables[2], 'reg_periksa'])
+        ->assertSee('Pasien Jenis 0')->assertDontSee('Pasien Jenis 1')->assertSee('Pasien Jenis 2')
+        ->set('selectedVisitTypes', [])
+        ->assertSee('Tidak ada kunjungan yang sesuai dengan filter.');
+});
+
 test('a Khanza doctor cannot switch the outpatient list to another doctor', function () {
     config(['simrs.khanza_auth.enabled' => true]);
     $doctor = User::factory()->create([

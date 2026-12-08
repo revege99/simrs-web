@@ -2,8 +2,10 @@
 <section class="visit-list-panel" aria-labelledby="bridging-log-title">
     <div class="visit-list-toolbar">
         <h1 id="bridging-log-title" class="text-section-title font-semibold">Log Bridging</h1>
-        <div class="compact-form w-full sm:w-72">
-            <flux:input type="search" aria-label="Cari referensi" placeholder="Cari ID referensi" wire:model.live.debounce.300ms="reference" maxlength="36" />
+        <div class="compact-form flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <label for="bridging-log-date" class="text-xs font-medium">Tanggal</label>
+            <flux:input id="bridging-log-date" type="date" wire:model.live.change="logDate" class="w-auto!" />
+            <flux:input type="search" aria-label="Cari referensi" placeholder="Cari ID referensi" wire:model.live.debounce.300ms="reference" maxlength="36" class="w-full! sm:w-60!" />
         </div>
     </div>
     @php($entries = $this->entries)

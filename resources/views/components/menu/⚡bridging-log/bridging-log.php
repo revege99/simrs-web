@@ -1,6 +1,7 @@
 <?php
 
 use App\Actions\PcareClient;
+use Carbon\CarbonImmutable;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Computed;
@@ -14,6 +15,13 @@ new class extends Component
 
     public string $reference = '';
 
+    public string $logDate = '';
+
+    public function mount(): void
+    {
+        $this->logDate = now('Asia/Jakarta')->toDateString();
+    }
+
     public function boot(): void
     {
         $user = auth()->user();
@@ -21,6 +29,11 @@ new class extends Component
     }
 
     public function updatedReference(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedLogDate(): void
     {
         $this->resetPage();
     }
@@ -50,10 +63,19 @@ new class extends Component
     {
         $reference = substr(trim($this->reference), 0, 36);
 
-        return DB::table('bridging_logs as log')
+        $query = DB::table('bridging_logs as log')
             ->leftJoin('users as operator', 'operator.id', '=', 'log.user_id')
             ->select('log.*', 'operator.name as operator_name')
-            ->when($reference !== '', fn ($query) => $query->whereLike('log.reference', $reference.'%'))
-            ->orderByDesc('log.id')->simplePaginate(15);
+            ->when($reference !== '', fn ($query) => $query->whereLike('log.reference', $reference.'%'));
+
+        if (validator(['date' => $this->logDate], ['date' => ['required', 'date_format:Y-m-d']])->passes()) {
+            $start = CarbonImmutable::parse($this->logDate, 'Asia/Jakarta')->startOfDay();
+            $query->where('log.created_at', '>=', $start->utc())
+                ->where('log.created_at', '<', $start->addDay()->utc());
+        } else {
+            $query->whereRaw('1 = 0');
+        }
+
+        return $query->orderByDesc('log.created_at')->orderByDesc('log.id')->simplePaginate(15);
     }
 };

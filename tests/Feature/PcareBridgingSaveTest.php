@@ -377,6 +377,7 @@ test('PCare rejection allows a corrected visit retry without repeating registrat
         ->and(json_decode(BridgingLogDetail::display($logs['rejected']->response, ''), true)['metaData']['code'])->toBe(412);
     DB::table('bridging_logs')->where('operation', 'CPPT kunjungan')->where('outcome', 'success')
         ->update(['created_at' => '2026-12-03 11:14:54']);
+    $this->travelTo(now('Asia/Jakarta')->setDate(2026, 12, 3)->setTime(18, 30));
     $this->actingAs(User::factory()->create(['khanza_admin' => true]))
         ->get(route('menu.show', 'log-bridging'))->assertOk()
         ->assertSee('2026-12-03 18:14:54 WIB')

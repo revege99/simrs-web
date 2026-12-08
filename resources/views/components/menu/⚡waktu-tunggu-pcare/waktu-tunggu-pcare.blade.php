@@ -1,5 +1,5 @@
 
-@php($title = $monitoring ? 'Monitoring Bridging PCare' : ($serviceTime ? 'Waktu Layanan Poli' : 'Waktu Tunggu PCare'))
+@php($title = $visitReport ? 'Kunjungan PCare' : ($monitoring ? 'Monitoring Bridging PCare' : ($serviceTime ? 'Waktu Layanan Poli' : 'Waktu Tunggu PCare')))
 @php($stages = ['queue_taken' => 'Ambil Antrean', 'queue_called' => 'Panggil', 'pcare_registered' => 'Pendaftaran', 'pcare_served' => 'Pelayanan'])
 
 <section aria-label="{{ $title }}" class="visit-list-panel"
@@ -22,7 +22,21 @@
                 </span>
                 <h1 class="text-sm font-semibold text-workspace-heading dark:text-zinc-100">{{ $title }}</h1>
             </div>
-            <flux:button type="button" size="xs" icon="arrow-path" wire:click="$refresh" class="enabled:cursor-pointer">Muat ulang</flux:button>
+            <div class="flex items-center gap-2">
+                @if ($visitReport)
+                    <flux:dropdown>
+                        <flux:button type="button" size="xs" icon:trailing="chevron-down" class="enabled:cursor-pointer">Jenis kunjungan ({{ count($selectedVisitTypes) }})</flux:button>
+                        <flux:menu>
+                            <flux:menu.checkbox.group wire:model.live="selectedVisitTypes">
+                                @foreach ($this->visitTypes as $table => $label)
+                                    <flux:menu.checkbox :value="$table">{{ $label }}</flux:menu.checkbox>
+                                @endforeach
+                            </flux:menu.checkbox.group>
+                        </flux:menu>
+                    </flux:dropdown>
+                @endif
+                <flux:button type="button" size="xs" icon="arrow-path" wire:click="$refresh" class="enabled:cursor-pointer">Muat ulang</flux:button>
+            </div>
         </header>
     @endif
     <div class="visit-list-toolbar">
@@ -42,7 +56,10 @@
                 <flux:table.column>Nama Pasien</flux:table.column>
                 <flux:table.column>No. Rawat</flux:table.column>
                 <flux:table.column>Tgl. Reg</flux:table.column>
-                @if ($monitoring)
+                @if ($visitReport)
+                    <flux:table.column>No. Kunjungan</flux:table.column>
+                    <flux:table.column>Jenis Kunjungan</flux:table.column>
+                @elseif ($monitoring)
                     @foreach ($stages as $stage)
                         <flux:table.column>{{ $stage }}</flux:table.column>
                     @endforeach
@@ -68,7 +85,10 @@
                         <flux:table.cell><span class="font-[550] text-workspace-heading dark:text-slate-200">{{ $visit->nm_pasien ?? '—' }}</span></flux:table.cell>
                         <flux:table.cell>{{ $visit->no_rawat }}</flux:table.cell>
                         <flux:table.cell>{{ $visit->tgl_registrasi }}</flux:table.cell>
-                        @if ($monitoring)
+                        @if ($visitReport)
+                            <flux:table.cell>{{ $visit->pcare_visit_number ?? '—' }}</flux:table.cell>
+                            <flux:table.cell>{{ $visit->visit_type }}</flux:table.cell>
+                        @elseif ($monitoring)
                             @foreach ($stages as $key => $stage)
                                 @php($recorded = $visit->{$key})
                                 <flux:table.cell>
@@ -104,7 +124,7 @@
                     </flux:table.row>
                 @empty
                     <flux:table.row>
-                        <flux:table.cell :colspan="$monitoring || $serviceTime ? 9 : 10" class="py-5">Tidak ada kunjungan yang sesuai dengan filter.</flux:table.cell>
+                        <flux:table.cell :colspan="$visitReport ? 7 : ($monitoring || $serviceTime ? 9 : 10)" class="py-5">Tidak ada kunjungan yang sesuai dengan filter.</flux:table.cell>
                     </flux:table.row>
                 @endforelse
             </flux:table.rows>

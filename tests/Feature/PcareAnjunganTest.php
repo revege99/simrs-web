@@ -9,6 +9,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
@@ -234,6 +235,30 @@ test('a failed BPJS connection logs the attempted reference request once', funct
         'url' => $url, 'operation' => 'Referensi Sarana', 'method' => 'GET', 'outcome' => 'connection_error',
         'http_status' => null, 'response' => null,
     ]);
+});
+
+test('bridging logs filter by the selected Jakarta calendar day', function (): void {
+    $this->travelTo(now('Asia/Jakarta')->setDate(2026, 12, 8)->setTime(9, 0));
+    $this->actingAs(User::factory()->create(['khanza_admin' => true]));
+
+    foreach ([
+        'Log Kemarin' => '2026-12-07 16:59:59',
+        'Log Awal Hari' => '2026-12-07 17:00:00',
+        'Log Akhir Hari' => '2026-12-08 16:59:59',
+        'Log Hari Berikutnya' => '2026-12-08 17:00:00',
+    ] as $operation => $timestamp) {
+        DB::table('bridging_logs')->insert([
+            'reference' => (string) Str::uuid(), 'service' => 'PCare',
+            'operation' => $operation, 'method' => 'GET', 'url' => 'https://pcare.example.test',
+            'headers' => '{}', 'outcome' => 'success', 'duration_ms' => 1, 'created_at' => $timestamp,
+        ]);
+    }
+
+    Livewire::test('menu.bridging-log')
+        ->assertSet('logDate', '2026-12-08')
+        ->assertSeeInOrder(['Log Akhir Hari', 'Log Awal Hari'])
+        ->assertDontSee('Log Kemarin')->assertDontSee('Log Hari Berikutnya')
+        ->set('logDate', '2026-12-09')->assertSee('Log Hari Berikutnya')->assertDontSee('Log Akhir Hari');
 });
 
 test('NIK lookup uses its own endpoint and logs failure without leaking upstream messages', function () {

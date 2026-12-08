@@ -26,6 +26,17 @@ new class extends Component
     #[Locked]
     public bool $serviceTime = false;
 
+    #[Locked]
+    public bool $visitReport = false;
+
+    private const VISIT_TYPES = [
+        'pcare_kunjungan_umum' => 'Kunjungan Umum',
+        'pcare_rujuk_subspesialis' => 'Rujukan Subspesialis',
+        'pcare_rujuk_khusus' => 'Rujukan Khusus',
+    ];
+
+    public array $selectedVisitTypes = [];
+
     private const BRIDGING_STAGES = [
         'queue_taken' => ['antrean_terkirim_bpjs'],
         'queue_called' => ['antrean_fktp_attendances'],
@@ -38,10 +49,12 @@ new class extends Component
         Gate::authorize('view-khanza-cppt');
     }
 
-    public function mount(bool $monitoring = false, bool $serviceTime = false): void
+    public function mount(bool $monitoring = false, bool $serviceTime = false, bool $visitReport = false): void
     {
         $this->monitoring = $monitoring;
         $this->serviceTime = $serviceTime;
+        $this->visitReport = $visitReport;
+        $this->selectedVisitTypes = $visitReport ? array_keys(self::VISIT_TYPES) : [];
         $this->filterPayerCode = session()->get($this->visitFilterSessionKey().'.applied.filterPayerCode', '');
         $this->initializeVisitFilters(now('Asia/Jakarta')->toDateString());
     }
@@ -69,6 +82,12 @@ new class extends Component
     }
 
     #[Computed]
+    public function visitTypes(): array
+    {
+        return self::VISIT_TYPES;
+    }
+
+    #[Computed]
     public function visits(): ?Collection
     {
         try {
@@ -77,7 +96,9 @@ new class extends Component
                     fn ($query) => $query->where('visits.kd_pj', $this->appliedVisitFilters['filterPayerCode']));
 
             if ($this->monitoring) {
-                return $this->selectBridgingStages($query)->get();
+                $query->select('visits.no_reg', 'visits.no_rkm_medis', 'patients.nm_pasien', 'visits.no_rawat', 'visits.tgl_registrasi');
+
+                return $this->visitReport ? $this->filterByVisitType($query) : $this->selectBridgingStages($query)->get();
             }
 
             $query->where(fn (Builder $visits) => $visits->where('visits.stts', '!=', 'Batal')->orWhereNull('visits.stts'))
@@ -113,11 +134,43 @@ new class extends Component
         }
     }
 
+    private function filterByVisitType(Builder $query): Collection
+    {
+        $db = $query->getConnection();
+        $schema = $db->getSchemaBuilder();
+        $checks = [];
+        foreach (self::VISIT_TYPES as $table => $label) {
+            if (in_array($table, $this->selectedVisitTypes, true) && $schema->hasTable($table)) {
+                $checks[$label] = $db->table($table)->selectRaw('1')->whereColumn('no_rawat', 'visits.no_rawat');
+            }
+        }
+
+        if ($checks === []) {
+            return collect();
+        }
+
+        $query->where(function (Builder $types) use ($checks): void {
+            foreach ($checks as $check) {
+                $types->orWhereExists($check);
+            }
+        });
+
+        $cases = array_map(fn (Builder $check): string => 'when exists ('.$check->toSql().') then ?', $checks);
+        $numbers = array_map(static function (Builder $check): string {
+            $number = (clone $check)->select('noKunjungan')->orderBy('noKunjungan')->limit(1);
+
+            return 'when exists ('.$check->toSql().') then ('.$number->toSql().')';
+        }, $checks);
+
+        return $query->selectRaw('case '.implode(' ', $cases).' end as visit_type', array_keys($checks))
+            ->selectRaw('case '.implode(' ', $numbers).' end as pcare_visit_number')
+            ->get();
+    }
+
     private function selectBridgingStages(Builder $query): Builder
     {
         $db = $query->getConnection();
         $schema = $db->getSchemaBuilder();
-        $query->select('visits.no_reg', 'visits.no_rkm_medis', 'patients.nm_pasien', 'visits.no_rawat', 'visits.tgl_registrasi');
 
         foreach (self::BRIDGING_STAGES as $alias => $tables) {
             $checks = [];
