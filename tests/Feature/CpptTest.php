@@ -128,6 +128,67 @@ function cpptVisit(string $doctor = 'D01'): string
     return '2026/11/26/000001';
 }
 
+test('CPPT visit history loads the selected patient visit and prevents access to another patient', function (): void {
+    $current = cpptVisit();
+    $previous = '2026/11/20/000001';
+    $unrelated = '2026/11/20/000002';
+    $db = DB::connection('khanza');
+    $schema = $db->getSchemaBuilder();
+    $db->table('reg_periksa')->insert([
+        ['no_rawat' => $previous, 'no_rkm_medis' => '000001', 'kd_dokter' => 'D01', 'kd_poli' => 'U01', 'status_lanjut' => 'Ralan', 'stts' => 'Sudah', 'tgl_registrasi' => '2026-11-20'],
+        ['no_rawat' => $unrelated, 'no_rkm_medis' => '000002', 'kd_dokter' => 'D01', 'kd_poli' => 'U01', 'status_lanjut' => 'Ralan', 'stts' => 'Sudah', 'tgl_registrasi' => '2026-11-20'],
+    ]);
+    $db->table('pemeriksaan_ralan')->insert([
+        'no_rawat' => $previous, 'tgl_perawatan' => '2026-11-20', 'jam_rawat' => '08:00:00', 'nip' => 'N01',
+        'keluhan' => 'Keluhan kunjungan sebelumnya',
+    ] + array_fill_keys($schema->getColumnListing('pemeriksaan_ralan'), ''));
+    foreach (['rawat_jl_dr', 'rawat_jl_pr', 'rawat_jl_drpr'] as $table) {
+        $schema->create($table, function (Blueprint $table): void {
+            foreach (['no_rawat', 'tgl_perawatan', 'jam_rawat', 'kd_jenis_prw'] as $field) {
+                $table->string($field);
+            }
+        });
+    }
+    $schema->create('jns_perawatan', function (Blueprint $table): void {
+        $table->string('kd_jenis_prw')->primary();
+        $table->string('nm_perawatan');
+    });
+    $db->table('jns_perawatan')->insert(['kd_jenis_prw' => 'P01', 'nm_perawatan' => 'Tindakan uji']);
+    $db->table('rawat_jl_dr')->insert(['no_rawat' => $previous, 'tgl_perawatan' => '2026-11-20', 'jam_rawat' => '08:01:00', 'kd_jenis_prw' => 'P01']);
+    $this->actingAs(User::factory()->create(['khanza_doctor_code' => 'D01']));
+
+    for ($day = 10; $day <= 14; $day++) {
+        $db->table('reg_periksa')->insert([
+            'no_rawat' => "2026/11/{$day}/000001", 'no_rkm_medis' => '000001', 'kd_dokter' => 'D01',
+            'kd_poli' => 'U01', 'status_lanjut' => 'Ralan', 'stts' => 'Sudah', 'tgl_registrasi' => "2026-11-{$day}",
+        ]);
+    }
+
+    $page = Livewire::test('rawat-jalan.cppt', ['section' => 'pemeriksaan', 'visitNumber' => $current])
+        ->assertDontSee($previous)
+        ->call('openPatientHistory')->assertSee($previous)->assertDontSee($unrelated)
+        ->assertSee('Total Kunjungan')->assertSee('7 kali')->assertSee('20 Nov 2026')
+        ->assertDontSee('Buka SOAP');
+    $db->enableQueryLog();
+    try {
+        $db->flushQueryLog();
+        $page->call('showPatientHistoryTab', 'soap')->assertSee($previous)
+            ->assertDontSee('2026/11/10/000001')->assertDontSee('Keluhan kunjungan sebelumnya');
+        expect(collect($db->getQueryLog())->contains(fn (array $query): bool => str_contains($query['query'], 'pemeriksaan_ralan')
+            && in_array($previous, $query['bindings'], true)))->toBeFalse();
+    } finally {
+        $db->disableQueryLog();
+    }
+
+    $page->set('soapVisitLimit', 10)->assertDontSee('2026/11/10/000001')
+        ->call('applySoapVisitLimit')->assertSee('2026/11/10/000001')
+        ->call('toggleSoapVisit', $previous)->assertSee('Keluhan kunjungan sebelumnya')
+        ->call('toggleSoapVisit', $previous)->assertDontSee('Keluhan kunjungan sebelumnya')
+        ->call('showPatientHistoryTab', 'perawatan')->assertSee('Tindakan uji')
+        ->call('showPatientHistoryTab', 'soap')
+        ->call('toggleSoapVisit', $unrelated)->assertStatus(404);
+});
+
 test('a nurse opens the CPPT route and saves an examination under their Khanza staff code', function () {
     $visit = cpptVisit();
     $nurse = User::factory()->create([
@@ -156,6 +217,7 @@ test('a nurse opens the CPPT route and saves an examination under their Khanza s
         ->set('clockRunning', false)
         ->set('examTime', '08:05:23')
         ->set('notes.keluhan', 'Catatan pemeriksaan uji')
+        ->set('notes.pemeriksaan', "Baris pertama\nBaris kedua")
         ->set('vitals.tensi', '120/80')
         ->set('consciousness', 'Somnolence')
         ->call('saveExamination')
@@ -176,6 +238,7 @@ test('a nurse opens the CPPT route and saves an examination under their Khanza s
         'tgl_perawatan' => '2026-11-26',
         'jam_rawat' => '08:05:23',
         'keluhan' => 'Catatan pemeriksaan uji',
+        'pemeriksaan' => "Baris pertama\nBaris kedua",
         'tensi' => '120/80',
     ], 'khanza');
 
@@ -277,6 +340,11 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
     $otherVisit = '2026/11/26/000099';
     $db->table('pcare_rujuk_khusus')->insert(['no_rawat' => $otherVisit, 'no_rkm_medis' => '000002', 'tglDaftar' => '2026-11-24',
         'noKunjungan' => 'PASIEN-LAIN', 'nmPoli' => 'Poli Lain', 'keluhan' => 'Keluhan pasien lain']);
+    $secondReferral = '2026/11/26/000002';
+    $db->table('pcare_rujuk_subspesialis')->insert([
+        'no_rawat' => $secondReferral, 'no_rkm_medis' => '000001', 'tglDaftar' => '2026-11-24',
+        'noKunjungan' => 'RUJUKAN-KEDUA', 'nmPoli' => 'Poli Riwayat', 'keluhan' => 'Keluhan kedua',
+    ]);
     $this->actingAs(User::factory()->create(['khanza_doctor_code' => 'D01', 'khanza_staff_code' => 'D01']));
 
     $db->enableQueryLog();
@@ -292,14 +360,14 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         ->assertOk()
         ->assertSeeInOrder(['Ambil antrean: Sudah tercatat', 'Panggil: Belum tercatat', 'Pendaftaran: Belum tercatat', 'Pelayanan: Sudah tercatat'])
         ->assertSee('RIWAYAT-SPESIALIS')
-        ->assertDontSee('RIWAYAT-KHUSUS')
-        ->assertDontSee('RIWAYAT-UMUM')
+        ->assertSee('RIWAYAT-KHUSUS')
+        ->assertSee('RIWAYAT-UMUM')
         ->assertSee('cppt-medical-record', escape: false)
         ->assertDontSee('id="cppt-date"', escape: false)
         ->assertDontSee('aria-label="Jam pemeriksaan"', escape: false)
         ->assertDontSee('cppt-visit-number', escape: false)
         ->assertDontSee('PASIEN-LAIN')
-        ->assertDontSee('Keluhan RIWAYAT')
+        ->assertSee('Keluhan RIWAYAT-SPESIALIS')
         ->assertDontSee('Pemeriksaan Fisik')
         ->assertSee('disable-click-outside', escape: false)
         ->assertSee('disable-escape', escape: false)
@@ -332,10 +400,11 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
     $pcare->shouldReceive('bridgingParticipant')->with('0000000000001')->twice()
         ->andReturn(['card' => '0000000000001', 'type' => 'PEKERJA MANDIRI', 'gender' => 'Perempuan', 'status' => 'AKTIF', 'provider' => '0114A026'], null);
     $page = Livewire::test('rawat-jalan.cppt', ['section' => 'bridging', 'visitNumber' => $visit])
-        ->assertSet('bridgingStartDate', '2026-11-24')
+        ->assertSee('Cetak rujukan RIWAYAT-SPESIALIS')->assertSee('Cetak rujukan RUJUKAN-KEDUA')
+        ->assertSee(route('rawat-jalan.cppt.referral', ['visit' => $visit]))
+        ->assertSee(route('rawat-jalan.cppt.referral', ['visit' => $secondReferral]))
+        ->assertSet('bridgingStartDate', '2025-11-24')
         ->assertSet('bridgingEndDate', '2026-11-24')
-        ->set('bridgingStartDate', null)->set('bridgingEndDate', null)
-        ->call('filterBridgingHistory')
         ->assertSeeInOrder(['RIWAYAT-SPESIALIS', 'RIWAYAT-KHUSUS', 'RIWAYAT-UMUM'])
         ->call('openBridgingEdit', 'kunjungan', $visit)
         ->assertSet('editingBridgingVisit.number', 'RIWAYAT-UMUM')
@@ -357,8 +426,8 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
             'text' => 'Diagnosa pasien membutuhkan TACC.', 'heading' => 'Bridging belum tersimpan',
         ])->assertSet('bridgingFormOpen', true)
         ->call('closeBridgingForm')->assertSet('editingBridgingVisit', null)
-        ->call('selectBridgingRecord', 'subspesialis', $visit)->assertSee('Keluhan RIWAYAT-SPESIALIS')
-        ->call('selectBridgingRecord', 'khusus', $otherVisit)->assertSee('Rincian riwayat tidak tersedia.')
+        ->assertSee('Keluhan RIWAYAT-SPESIALIS')
+        ->assertSee('90 hari tersisa')->assertSee('22/02/2027')
         ->assertDontSee('Keluhan pasien lain')
         ->call('openBridgingForm')
         ->assertSee('value="0114A026"', escape: false)
@@ -468,6 +537,42 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
     $db->table('pasien')->where('no_rkm_medis', '000001')->update(['no_peserta' => '123']);
     $page->call('openBridgingForm')->assertSet('bridgingFormOpen', false)
         ->assertDispatched('toast-show', slots: ['text' => 'No. Peserta pasien belum tersedia atau bukan 13 digit.', 'heading' => 'Data Bridging belum dapat dibuka']);
+});
+
+test('the CPPT referral print view uses the visit referral and restricts access by doctor', function (): void {
+    $db = DB::connection('khanza');
+    $schema = $db->getSchemaBuilder();
+    $schema->table('reg_periksa', function (Blueprint $table): void {
+        $table->string('umurdaftar')->nullable();
+        $table->string('sttsumur')->nullable();
+    });
+    foreach ([
+        'setting' => ['nama_instansi', 'kode_ppk', 'kabupaten', 'aktifkan'],
+        'dokter' => ['kd_dokter', 'nm_dokter'],
+        'pcare_rujuk_subspesialis' => ['no_rawat', 'no_rkm_medis', 'noKunjungan', 'noKartu', 'tglDaftar',
+            'tglEstRujuk', 'nmSubSpesialis', 'nmPPK', 'nmDiag1', 'alasanTACC', 'jadwalFaskes'],
+    ] as $table => $columns) {
+        $schema->create($table, function (Blueprint $table) use ($columns): void {
+            foreach ($columns as $column) {
+                $table->string($column)->nullable();
+            }
+        });
+    }
+    $noRawat = cpptVisit();
+    $rm = $db->table('reg_periksa')->where('no_rawat', $noRawat)->value('no_rkm_medis');
+    $db->table('setting')->insert(['nama_instansi' => 'Klinik Uji', 'kode_ppk' => 'P01', 'kabupaten' => 'Kota Uji', 'aktifkan' => 'Yes']);
+    $db->table('pcare_rujuk_subspesialis')->insert([
+        'no_rawat' => $noRawat, 'no_rkm_medis' => $rm, 'noKunjungan' => 'RUJUKAN-UJI-01', 'tglDaftar' => '2026-11-26',
+        'nmSubSpesialis' => 'Penyakit Dalam', 'nmPPK' => 'Faskes Tujuan Uji',
+    ]);
+    $url = route('rawat-jalan.cppt.referral', ['visit' => $noRawat]);
+
+    $this->get($url)->assertRedirect(route('login'));
+    $this->actingAs(User::factory()->create(['khanza_doctor_code' => 'D02']))->get($url)->assertNotFound();
+    $this->actingAs(User::factory()->create(['khanza_doctor_code' => 'D01']))
+        ->get($url)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+        ->assertSee('RUJUKAN-UJI-01')->assertSee('Faskes Tujuan Uji')->assertSee('Surat Rujukan Balik')
+        ->assertSee('23/02/2027');
 });
 
 test('CPPT opens iCare for the signed-in doctor using the scoped patient and doctor credentials', function () {

@@ -1,9 +1,13 @@
 @php($history = $this->bridgingHistory)
-@php($overview = $this->bridgingOverview)
 
 <div class="mb-3 rounded-lg border border-workspace-line bg-workspace-stripe/55 p-3 dark:border-zinc-700 dark:bg-zinc-800">
     <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="text-section-title font-semibold text-workspace-heading dark:text-zinc-100">Riwayat Bridging PCare</h2>
+        <h2 class="flex items-center gap-2 text-sm font-semibold text-workspace-heading dark:text-zinc-100">
+            <span class="grid size-8 place-items-center rounded-lg bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-200">
+                <flux:icon.link aria-hidden="true" class="size-4" />
+            </span>
+            Riwayat Bridging PCare
+        </h2>
         <flux:button type="button" size="sm" icon="document-text" variant="primary" wire:click="openBridgingForm"
             :loading="false" wire:loading.attr="disabled" wire:target="openBridgingForm"
             class="h-8! bg-teal-700! px-3! text-xs! font-semibold! text-white! hover:bg-teal-800! enabled:cursor-pointer">
@@ -25,93 +29,73 @@
     <flux:error name="bridgingEndDate" />
 </div>
 
-<div class="grid items-start gap-3 lg:grid-cols-2">
-    <section aria-label="Riwayat kunjungan dan rujukan" class="visit-list-panel">
-        @if ($history === null)
-            <p role="status" class="p-3 text-compact-table">Riwayat PCare sementara tidak dapat dimuat.</p>
-        @else
-            <flux:table class="compact-table striped-table table-auto! whitespace-nowrap [&_[data-flux-column]]:py-1 [&_[data-flux-cell]]:h-7 [&_[data-flux-cell]]:py-0.5">
-                <flux:table.columns>
-                    @foreach (['Tanggal', 'Jenis', 'No. Kunjungan', 'Poli'] as $label)
-                        <flux:table.column>{{ $label }}</flux:table.column>
-                    @endforeach
-                    @if ($this->canSavePcareBridging)
-                        <flux:table.column align="end">Aksi</flux:table.column>
-                    @endif
-                </flux:table.columns>
-                <flux:table.rows>
-                    @forelse ($history as $record)
-                        @php($active = $selectedBridgingRecord === ['type' => $record->record_type, 'visit' => $record->no_rawat])
-                        <flux:table.row wire:key="pcare-{{ $record->record_type }}-{{ $record->no_rawat }}"
-                            wire:click="selectBridgingRecord(@js($record->record_type), @js($record->no_rawat))"
-                            :class="$active ? 'bg-teal-50! dark:bg-teal-950!' : 'cursor-pointer hover:bg-teal-50! dark:hover:bg-teal-950!'">
-                            <flux:table.cell>{{ $record->tglDaftar }}</flux:table.cell>
-                            <flux:table.cell>
-                                <button type="button" wire:click.stop="selectBridgingRecord(@js($record->record_type), @js($record->no_rawat))"
-                                    aria-pressed="{{ $active ? 'true' : 'false' }}"
-                                    class="cursor-pointer rounded font-semibold focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-teal-600">{{ $record->type_label }}</button>
-                            </flux:table.cell>
-                            <flux:table.cell>{{ $record->noKunjungan ?: '—' }}</flux:table.cell>
-                            <flux:table.cell>{{ $record->nmPoli ?: '—' }}</flux:table.cell>
-                            @if ($this->canSavePcareBridging)
-                                <flux:table.cell align="end">
-                                    <flux:button type="button" size="xs" icon="pencil-square" variant="ghost"
-                                        :aria-label="'Edit kunjungan '.$record->noKunjungan" :disabled="blank($record->noKunjungan)"
-                                        wire:click.stop="openBridgingEdit(@js($record->record_type), @js($record->no_rawat))"
-                                        class="size-6! text-amber-700! enabled:cursor-pointer dark:text-amber-300!" />
-                                </flux:table.cell>
-                            @endif
-                        </flux:table.row>
-                    @empty
-                        <flux:table.row><flux:table.cell :colspan="$this->canSavePcareBridging ? 5 : 4">Belum ada riwayat PCare untuk pasien ini.</flux:table.cell></flux:table.row>
-                    @endforelse
-                </flux:table.rows>
-            </flux:table>
-            <flux:pagination :paginator="$history" class="px-3 pb-2" />
-        @endif
-    </section>
-
-    <section aria-label="Rincian riwayat PCare" class="visit-list-panel p-3">
-        @if ($overview === null)
-            <p role="status" class="text-compact-table text-workspace-secondary dark:text-zinc-300">
-                {{ $selectedBridgingRecord === null ? 'Pilih satu baris untuk melihat rinciannya.' : 'Rincian riwayat tidak tersedia.' }}
-            </p>
-        @else
-            <h3 class="mb-2 text-section-title font-semibold text-workspace-heading dark:text-zinc-100">{{ $overview->type_label }}</h3>
-            <dl class="grid grid-cols-[minmax(6rem,auto)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-compact-table">
-                @foreach ([
-                    'Tanggal' => $overview->tglDaftar ?? null,
-                    'No. Rawat' => $overview->no_rawat,
-                    'No. Kunjungan' => $overview->noKunjungan ?? null,
-                    'Poli' => $overview->nmPoli ?? null,
-                    'Dokter' => $overview->nmDokter ?? null,
-                    'Keluhan' => $overview->keluhan ?? null,
-                    'Anamnesa' => $overview->anamnesa ?? null,
-                    'Diagnosis 1' => $overview->nmDiag1 ?? $overview->kdDiag1 ?? null,
-                    'Diagnosis 2' => $overview->nmDiag2 ?? $overview->kdDiag2 ?? null,
-                    'Diagnosis 3' => $overview->nmDiag3 ?? $overview->kdDiag3 ?? null,
-                    'Terapi' => $overview->terapiObat ?? $overview->terapi ?? null,
-                    'Terapi non-obat' => $overview->terapiNonObat ?? $overview->terapi_non_obat ?? null,
-                    'Status Pulang' => $overview->nmStatusPulang ?? null,
-                    'Tanggal Rujukan' => $overview->tglEstRujuk ?? null,
-                    'Faskes Rujukan' => $overview->nmPPK ?? $overview->NmPPKRujukanKhusus ?? $overview->kdPPK ?? null,
-                    'Subspesialis' => $overview->nmSubSpesialis ?? null,
-                    'Rujukan Khusus' => $overview->nmKhusus ?? null,
-                    'Sarana' => $overview->nmSarana ?? null,
-                    'TACC' => $overview->nmTACC ?? null,
-                    'Alasan TACC' => $overview->alasanTACC ?? null,
-                    'Catatan Rujukan' => $overview->catatan ?? null,
-                    'Status Pengiriman' => $overview->status ?? null,
-                ] as $label => $value)
-                    @if (filled($value))
-                        <dt class="font-semibold text-workspace-secondary dark:text-zinc-300">{{ $label }}</dt>
-                        <dd class="min-w-0 wrap-anywhere">{{ $value }}</dd>
-                    @endif
+<section id="cppt-referral-history" aria-label="Riwayat kunjungan dan rujukan" class="visit-list-panel">
+    @if ($history === null)
+        <p role="status" class="p-3 text-compact-table">Riwayat PCare sementara tidak dapat dimuat.</p>
+    @else
+        <flux:table class="compact-table striped-table table-auto! whitespace-nowrap [&_[data-flux-column]]:py-1 [&_[data-flux-cell]]:h-7 [&_[data-flux-cell]]:py-0.5">
+            <flux:table.columns>
+                @foreach (['Tanggal', 'Jenis', 'No. Kunjungan', 'No. Rawat', 'Masa Aktif Rujukan', 'Faskes Rujukan', 'Tanggal Rujukan', 'Poli', 'Dokter', 'Keluhan', 'Status Pengiriman', 'Spesialisasi', 'TACC', 'Alasan TACC', 'Catatan Rujukan'] as $label)
+                    <flux:table.column>{{ $label }}</flux:table.column>
                 @endforeach
-            </dl>
-        @endif
-    </section>
-</div>
+                <flux:table.column align="end" sticky>Aksi</flux:table.column>
+            </flux:table.columns>
+            <flux:table.rows>
+                @forelse ($history as $record)
+                    <flux:table.row wire:key="pcare-{{ $record->record_type }}-{{ $record->no_rawat }}">
+                        <flux:table.cell>{{ $record->tglDaftar }}</flux:table.cell>
+                        <flux:table.cell><span class="font-semibold">{{ $record->type_label }}</span></flux:table.cell>
+                        <flux:table.cell>{{ $record->noKunjungan ?: '?' }}</flux:table.cell>
+                        <flux:table.cell>{{ $record->no_rawat }}</flux:table.cell>
+                        <flux:table.cell>
+                            @isset($record->referral_expiry)
+                                <span @class([
+                                    'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium',
+                                    'bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-200' => $record->referral_active,
+                                    'bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200' => ! $record->referral_active,
+                                ])>
+                                    <flux:icon.clock aria-hidden="true" class="size-3.5" />
+                                    {{ $record->referral_status }} ? Batas {{ $record->referral_expiry }}
+                                </span>
+                            @else
+                                ?
+                            @endisset
+                        </flux:table.cell>
+                        @foreach (['facility', 'referral_date', 'nmPoli', 'doctor', 'complaint', 'sent_status', 'specialty', 'tacc', 'tacc_reason', 'referral_note'] as $column)
+                            <flux:table.cell>
+                                <span class="block max-w-60 truncate" title="{{ $record->{$column} }}">{{ $record->{$column} ?: '?' }}</span>
+                            </flux:table.cell>
+                        @endforeach
+                        <flux:table.cell align="end" sticky class="bg-white dark:bg-zinc-900">
+                            @if (filled($record->noKunjungan) && ($this->canSavePcareBridging || $record->record_type === 'subspesialis'))
+                                <flux:dropdown position="bottom" align="end">
+                                    <flux:button type="button" size="xs" variant="ghost" icon="ellipsis-horizontal"
+                                        :aria-label="'Aksi kunjungan '.$record->noKunjungan" class="size-6! enabled:cursor-pointer" />
+                                    <flux:menu>
+                                        @if ($this->canSavePcareBridging)
+                                            <flux:menu.item icon="pencil-square" wire:click="openBridgingEdit(@js($record->record_type), @js($record->no_rawat))"
+                                                class="cursor-pointer">Ganti</flux:menu.item>
+                                        @endif
+                                        @if ($record->record_type === 'subspesialis')
+                                            <flux:menu.item icon="printer" target="_blank" rel="noopener noreferrer"
+                                                :href="route('rawat-jalan.cppt.referral', ['visit' => $record->no_rawat])"
+                                                :aria-label="'Cetak rujukan '.$record->noKunjungan" class="cursor-pointer">Cetak</flux:menu.item>
+                                        @endif
+                                    </flux:menu>
+                                </flux:dropdown>
+                            @else
+                                ?
+                            @endif
+                        </flux:table.cell>
+                    </flux:table.row>
+                @empty
+                    <flux:table.row><flux:table.cell colspan="16">Belum ada riwayat PCare untuk pasien ini.</flux:table.cell></flux:table.row>
+                @endforelse
+            </flux:table.rows>
+        </flux:table>
+        <flux:pagination :paginator="$history" class="px-3 pb-2" />
+    @endif
+</section>
 
 <flux:modal name="cppt-bridging-data" :closable="false" :dismissible="false" :escapable="false"
     wire:close="closeBridgingForm" aria-labelledby="cppt-bridging-modal-heading" class="w-full max-w-5xl! overflow-hidden! p-0!">

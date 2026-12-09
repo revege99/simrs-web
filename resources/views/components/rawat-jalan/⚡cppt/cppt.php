@@ -3,6 +3,7 @@
 use App\Actions\CpptCatalog;
 use App\Actions\DeleteCpptRecords;
 use App\Actions\PcareClient;
+use App\Actions\ReadCpptPatientHistory;
 use App\Actions\SavePcareBridging;
 use App\Actions\WriteCpptCatalog;
 use Flux\Flux;
@@ -27,6 +28,23 @@ new class extends Component
     use WithPagination;
 
     #[Locked]
+    public bool $patientHistoryOpen = false;
+
+    #[Locked]
+    public string $patientHistoryTab = 'kunjungan';
+
+    #[Locked]
+    public string $patientHistoryVisit = '';
+
+    #[Locked]
+    public ?string $openSoapVisit = null;
+
+    public int $soapVisitLimit = 5;
+
+    #[Locked]
+    public int $appliedSoapVisitLimit = 5;
+
+    #[Locked]
     public bool $examinerPickerOpen = false;
 
     #[Locked]
@@ -42,9 +60,6 @@ new class extends Component
         'subspesialis' => ['pcare_rujuk_subspesialis', 'Rujukan Spesialis'],
         'khusus' => ['pcare_rujuk_khusus', 'Rujukan Khusus'],
     ];
-
-    #[Locked]
-    public ?array $selectedBridgingRecord = null;
 
     #[Locked]
     public bool $bridgingFormOpen = false;
@@ -243,12 +258,94 @@ new class extends Component
         if ($section === 'resep') {
             $this->generatePrescriptionNumber(app(CpptCatalog::class));
         } elseif ($section === 'bridging') {
-            $this->bridgingStartDate = $this->examDate;
+            $this->bridgingStartDate = $now->copy()->subYearNoOverflow()->toDateString();
             $this->bridgingEndDate = $this->examDate;
             $this->bridgingPeriod = [
                 'bridgingStartDate' => $this->bridgingStartDate,
                 'bridgingEndDate' => $this->bridgingEndDate,
             ];
+        }
+    }
+
+    public function openPatientHistory(): void
+    {
+        $this->visit;
+        $this->patientHistoryOpen = true;
+        $this->patientHistoryVisit = $this->visitNumber;
+        $this->reset(['openSoapVisit', 'soapVisitLimit', 'appliedSoapVisitLimit']);
+        $this->showPatientHistoryTab('kunjungan');
+        $this->modal('cppt-patient-history')->show();
+    }
+
+    public function closePatientHistory(): void
+    {
+        $this->patientHistoryOpen = false;
+    }
+
+    public function showPatientHistoryTab(string $tab): void
+    {
+        abort_unless($this->patientHistoryOpen && in_array($tab, ['kunjungan', 'soap', 'perawatan'], true), 404);
+        $this->patientHistoryTab = $tab;
+        $this->resetPage('patientHistoryPage');
+        unset($this->patientHistory);
+    }
+
+    public function toggleSoapVisit(string $number, ReadCpptPatientHistory $history): void
+    {
+        abort_unless($this->patientHistoryOpen && $this->patientHistoryTab === 'soap'
+            && $history->visits($this->visit->no_rkm_medis)->where('no_rawat', $number)->exists(), 404);
+        $this->openSoapVisit = $this->openSoapVisit === $number ? null : $number;
+        $this->patientHistoryVisit = $number;
+        $this->resetPage('patientHistoryPage');
+        unset($this->patientHistory);
+    }
+
+    public function applySoapVisitLimit(): void
+    {
+        abort_unless($this->patientHistoryOpen && $this->patientHistoryTab === 'soap', 404);
+        $this->validate(['soapVisitLimit' => ['required', Rule::in([5, 10, 20, 40])]]);
+        $this->appliedSoapVisitLimit = $this->soapVisitLimit;
+        $this->openSoapVisit = null;
+        $this->resetPage('patientHistoryPage');
+        unset($this->soapVisits, $this->patientHistory);
+    }
+
+    #[Computed]
+    public function patientHistorySummary(): ?object
+    {
+        abort_unless($this->patientHistoryOpen, 404);
+
+        try {
+            return app(ReadCpptPatientHistory::class)->visits($this->visit->no_rkm_medis)
+                ->selectRaw('count(*) as total, max(tgl_registrasi) as latest_date')->first();
+        } catch (QueryException) {
+            return null;
+        }
+    }
+
+    #[Computed]
+    public function soapVisits(): ?Collection
+    {
+        abort_unless($this->patientHistoryOpen && $this->patientHistoryTab === 'soap', 404);
+        try {
+            return app(ReadCpptPatientHistory::class)->visitSummaries($this->visit->no_rkm_medis)
+                ->limit($this->appliedSoapVisitLimit)->get();
+        } catch (QueryException) {
+            return null;
+        }
+    }
+
+    #[Computed]
+    public function patientHistory(): ?Paginator
+    {
+        abort_unless($this->patientHistoryOpen, 404);
+        if ($this->patientHistoryTab === 'soap' && $this->openSoapVisit === null) {
+            return null;
+        }
+        try {
+            return app(ReadCpptPatientHistory::class)->read($this->visit->no_rkm_medis, $this->patientHistoryTab, $this->openSoapVisit ?? $this->patientHistoryVisit);
+        } catch (QueryException) {
+            return null;
         }
     }
 
@@ -504,7 +601,7 @@ new class extends Component
     public function openBridgingEdit(string $type, string $visitNumber): void
     {
         abort_unless($this->canSavePcareBridging, 403);
-        $this->selectBridgingRecord($type, $visitNumber);
+        abort_unless($this->section === 'bridging' && isset(self::PCARE_HISTORY[$type]) && mb_strlen($visitNumber) <= 17, 404);
         $record = $this->editableBridgingRecord($type, $visitNumber);
         if ($record === null || ! PcareClient::validBridgingIdentifier('noKunjungan', (string) $record->noKunjungan)
             || ! preg_match('/^[0-9]{13}$/D', (string) ($record->noKartu ?? ''))) {
@@ -712,7 +809,7 @@ new class extends Component
 
             return;
         }
-        unset($this->bridgingHistory, $this->bridgingOverview, $this->bridgingProgress);
+        unset($this->bridgingHistory, $this->bridgingProgress);
         $this->resetPage('bridgingPage');
         $this->modal('cppt-bridging-data')->close();
         $this->closeBridgingForm();
@@ -1105,9 +1202,8 @@ new class extends Component
         ], [
             'bridgingEndDate.after_or_equal' => 'Tanggal akhir harus sama dengan atau setelah tanggal awal.',
         ], ['bridgingStartDate' => 'tanggal awal', 'bridgingEndDate' => 'tanggal akhir']);
-        $this->reset('selectedBridgingRecord');
         $this->resetPage('bridgingPage');
-        unset($this->bridgingHistory, $this->bridgingOverview);
+        unset($this->bridgingHistory);
     }
 
     #[Computed]
@@ -1166,50 +1262,59 @@ new class extends Component
         $history = null;
         $start = $this->bridgingPeriod['bridgingStartDate'] ?? null;
         $end = $this->bridgingPeriod['bridgingEndDate'] ?? null;
-        foreach (self::PCARE_HISTORY as $type => [$table, $label]) {
-            $query = $db->table($table)->where('no_rkm_medis', $rm)
-                ->when($start, fn (Builder $query) => $query->where('tglDaftar', '>=', $start))
-                ->when($end, fn (Builder $query) => $query->where('tglDaftar', '<=', $end))
-                ->select('no_rawat', 'noKunjungan', 'tglDaftar', 'nmPoli')
-                ->selectRaw('? as record_type, ? as type_label', [$type, $label]);
-            $history = $history === null ? $query : $history->unionAll($query);
-        }
+        $details = [
+            'doctor' => ['nmDokter'], 'complaint' => ['keluhan'], 'sent_status' => ['status'],
+            'facility' => ['nmPPK', 'NmPPKRujukanKhusus', 'kdPPK'], 'referral_date' => ['tglEstRujuk'],
+            'specialty' => ['nmSubSpesialis', 'nmKhusus'], 'tacc' => ['nmTACC'],
+            'tacc_reason' => ['alasanTACC'], 'referral_note' => ['catatan'],
+        ];
 
         try {
+            $schema = $db->getSchemaBuilder();
+            $grammar = $db->getQueryGrammar();
+            foreach (self::PCARE_HISTORY as $type => [$table, $label]) {
+                $columns = $schema->getColumnListing($table);
+                $query = $db->table($table)->where('no_rkm_medis', $rm)
+                    ->when($start, fn (Builder $query) => $query->where('tglDaftar', '>=', $start))
+                    ->when($end, fn (Builder $query) => $query->where('tglDaftar', '<=', $end))
+                    ->select('no_rawat', 'noKunjungan', 'tglDaftar', 'nmPoli')
+                    ->selectRaw('? as record_type, ? as type_label', [$type, $label]);
+                foreach ($details as $alias => $candidates) {
+                    $available = array_map($grammar->wrap(...), array_intersect($candidates, $columns));
+                    $expression = match (count($available)) {
+                        0 => 'null',
+                        1 => reset($available),
+                        default => 'coalesce('.implode(', ', $available).')',
+                    };
+                    $query->selectRaw($expression.' as '.$grammar->wrap($alias));
+                }
+                $history = $history === null ? $query : $history->unionAll($query);
+            }
+
+            $today = \Carbon\CarbonImmutable::today('Asia/Jakarta');
+
             return $db->query()->fromSub($history, 'pcare_history')
                 ->orderByDesc('tglDaftar')->orderByDesc('no_rawat')->orderBy('record_type')
-                ->simplePaginate(20, ['*'], 'bridgingPage');
+                ->simplePaginate(20, ['*'], 'bridgingPage')
+                ->through(function (object $record) use ($today): object {
+                    if ($record->record_type === 'subspesialis'
+                        && validator(['date' => $record->tglDaftar], ['date' => 'required|date_format:Y-m-d'])->passes()) {
+                        $issued = \Carbon\CarbonImmutable::parse($record->tglDaftar, 'Asia/Jakarta')->startOfDay();
+                        $expires = $issued->addDays(90);
+                        $record->referral_expiry = $expires->format('d/m/Y');
+                        $record->referral_status = match (true) {
+                            $today->lt($issued) => 'Belum aktif',
+                            $today->gte($expires) => 'Kedaluwarsa',
+                            default => (int) $today->diffInDays($expires).' hari tersisa',
+                        };
+                        $record->referral_active = $today->gte($issued) && $today->lt($expires);
+                    }
+
+                    return $record;
+                });
         } catch (QueryException) {
             return null;
         }
-    }
-
-    public function selectBridgingRecord(string $type, string $visitNumber): void
-    {
-        abort_unless($this->section === 'bridging' && isset(self::PCARE_HISTORY[$type]) && mb_strlen($visitNumber) <= 17, 404);
-        $this->selectedBridgingRecord = ['type' => $type, 'visit' => $visitNumber];
-        unset($this->bridgingOverview);
-    }
-
-    #[Computed]
-    public function bridgingOverview(): ?object
-    {
-        abort_unless($this->section === 'bridging', 404);
-        if ($this->selectedBridgingRecord === null) {
-            return null;
-        }
-        [$table, $label] = self::PCARE_HISTORY[$this->selectedBridgingRecord['type']];
-        try {
-            $record = DB::connection('khanza')->table($table)->where('no_rkm_medis', $this->visit->no_rkm_medis)
-                ->where('no_rawat', $this->selectedBridgingRecord['visit'])->first();
-        } catch (QueryException) {
-            return null;
-        }
-        if ($record !== null) {
-            $record->type_label = $label;
-        }
-
-        return $record;
     }
 
     public function generatePrescriptionNumber(CpptCatalog $catalog): void

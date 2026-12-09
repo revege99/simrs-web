@@ -19,6 +19,7 @@ class CallOutpatientQueue
             ->leftJoin('poliklinik as clinic', 'clinic.kd_poli', '=', 'visit.kd_poli')
             ->join('maping_poliklinik_pcare as mapping', 'mapping.kd_poli_rs', '=', 'visit.kd_poli')
             ->where('mapping.panggil_poli', 1)
+            ->where('mapping.polisakit', 'true')
             ->where('visit.kd_dokter', $doctor)->when($clinic !== null, fn ($query) => $query->where('visit.kd_poli', $clinic))
             ->where('visit.tgl_registrasi', $today)->where('visit.status_lanjut', 'Ralan')->where('visit.stts', '<>', 'Batal')
             ->select('visit.no_rawat', 'visit.no_reg', 'visit.kd_poli', 'clinic.nm_poli', 'patient.nm_pasien', 'patient.no_peserta', 'mapping.kd_poli_pcare');

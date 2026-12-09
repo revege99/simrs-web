@@ -19,7 +19,11 @@ new class extends Component
 {
     use FiltersKhanzaVisits {
         applyVisitFilters as private applyVisitDateRange;
+        visitFilterSessionKey as private baseVisitFilterSessionKey;
     }
+
+    #[Locked]
+    public bool $online = false;
 
     public string $selectedVisit = '';
 
@@ -177,6 +181,7 @@ new class extends Component
 
     public function prepareCall(string $mode, CallOutpatientQueue $queue): void
     {
+        abort_if($this->online, 403);
         Gate::authorize('view-khanza-cppt');
         abort_unless(in_array($mode, ['direct', 'next', 'skipped'], true), 404);
         $this->resetValidation('queueCall');
@@ -224,6 +229,7 @@ new class extends Component
 
     public function confirmCall(string $status, CallOutpatientQueue $queue): void
     {
+        abort_if($this->online, 403);
         Gate::authorize('view-khanza-cppt');
         $call = $this->callSelection;
         abort_unless($call !== null && in_array($status, ['hadir', 'tidak_hadir', 'skip'], true)
@@ -247,9 +253,15 @@ new class extends Component
         abort_unless(auth()->user()?->hasVerifiedEmail(), 403);
     }
 
-    public function mount(): void
+    public function mount(bool $online = false): void
     {
+        $this->online = $online;
         $this->initializeVisitFilters(now('Asia/Jakarta')->toDateString());
+    }
+
+    private function visitFilterSessionKey(): string
+    {
+        return $this->baseVisitFilterSessionKey().($this->online ? '.online' : '');
     }
 
     public function applyVisitFilters(): void
@@ -266,6 +278,8 @@ new class extends Component
     {
         try {
             $query = $this->filteredVisitQuery()
+                ->join('maping_poliklinik_pcare as mapping', 'mapping.kd_poli_rs', '=', 'visits.kd_poli')
+                ->where('mapping.polisakit', $this->online ? 'false' : 'true')
                 ->leftJoin('registrasi_prolanis as participation', 'participation.no_rawat', '=', 'visits.no_rawat')
                 ->where('visits.status_lanjut', 'Ralan')
                 ->select(

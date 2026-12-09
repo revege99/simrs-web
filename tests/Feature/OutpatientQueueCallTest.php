@@ -23,7 +23,7 @@ beforeEach(function () {
         'poliklinik' => ['kd_poli', 'nm_poli', 'status'],
         'penjab' => ['kd_pj', 'png_jawab'],
         'registrasi_prolanis' => ['no_rawat', 'peserta_prolanis', 'peserta_prb'],
-        'maping_poliklinik_pcare' => ['kd_poli_rs', 'kd_poli_pcare', 'panggil_poli'],
+        'maping_poliklinik_pcare' => ['kd_poli_rs', 'kd_poli_pcare', 'panggil_poli', 'polisakit'],
         'antripoli' => ['kd_dokter', 'kd_poli', 'status', 'tanggal', 'no_rawat', 'noReg'],
         'antrian_skip' => ['kd_dokter', 'tanggal', 'no_rawat', 'no_reg'],
         'antrean_fktp_cancellations' => ['no_rawat', 'status', 'waktu_batal'],
@@ -45,7 +45,7 @@ beforeEach(function () {
     });
     $db->table('dokter')->insert(['kd_dokter' => 'D1', 'nm_dokter' => 'Dokter Uji', 'status' => '1']);
     $db->table('poliklinik')->insert(['kd_poli' => 'UMU', 'nm_poli' => 'Poli Umum', 'status' => '1']);
-    $db->table('maping_poliklinik_pcare')->insert(['kd_poli_rs' => 'UMU', 'kd_poli_pcare' => '001', 'panggil_poli' => '1']);
+    $db->table('maping_poliklinik_pcare')->insert(['kd_poli_rs' => 'UMU', 'kd_poli_pcare' => '001', 'panggil_poli' => '1', 'polisakit' => 'true']);
     for ($number = 1; $number <= 3; $number++) {
         $db->table('pasien')->insert(['no_rkm_medis' => (string) $number, 'nm_pasien' => 'Pasien Uji '.$number, 'no_peserta' => sprintf('%013d', $number)]);
         $db->table('reg_periksa')->insert([
@@ -237,7 +237,7 @@ test('a signed-in doctor uses Next across clinics regardless of visible rows', f
     $two = '2026/11/30/000002';
     $three = '2026/11/30/000003';
     $db->table('poliklinik')->insert(['kd_poli' => 'ALT', 'nm_poli' => 'Poli Lain', 'status' => '1']);
-    $db->table('maping_poliklinik_pcare')->insert(['kd_poli_rs' => 'ALT', 'kd_poli_pcare' => '002', 'panggil_poli' => '1']);
+    $db->table('maping_poliklinik_pcare')->insert(['kd_poli_rs' => 'ALT', 'kd_poli_pcare' => '002', 'panggil_poli' => '1', 'polisakit' => 'true']);
     $db->table('reg_periksa')->where('no_rawat', $two)->update(['kd_poli' => 'ALT', 'stts' => 'Sudah']);
     $db->table('reg_periksa')->where('no_rawat', $three)->update(['kd_dokter' => 'D2']);
     $four = '2026/11/30/000004';
@@ -268,10 +268,15 @@ test('calling skips visits whose clinic mapping does not enable calls', function
     $visit = '2026/11/30/000002';
     $db->table('reg_periksa')->where('no_rawat', $visit)->update(['kd_poli' => 'ALT']);
     $db->table('maping_poliklinik_pcare')->where('kd_poli_rs', 'UMU')->update(['panggil_poli' => '0']);
-    $db->table('maping_poliklinik_pcare')->insert(['kd_poli_rs' => 'ALT', 'kd_poli_pcare' => '002', 'panggil_poli' => '1']);
+    $db->table('maping_poliklinik_pcare')->insert([
+        ['kd_poli_rs' => 'ALT', 'kd_poli_pcare' => '002', 'panggil_poli' => '1', 'polisakit' => 'true'],
+        ['kd_poli_rs' => 'ONL', 'kd_poli_pcare' => '003', 'panggil_poli' => '1', 'polisakit' => 'false'],
+    ]);
+    $db->table('reg_periksa')->where('no_rawat', '2026/11/30/000003')->update(['kd_poli' => 'ONL']);
 
     $queue = app(CallOutpatientQueue::class);
     expect($queue->announce('direct', 'D1', 'UMU', '2026/11/30/000001'))->toBeNull()
+        ->and($queue->announce('direct', 'D1', 'ONL', '2026/11/30/000003'))->toBeNull()
         ->and($queue->announce('next', 'D1', null, null)?->no_rawat)->toBe($visit);
     $this->assertDatabaseCount('outpatient_queue_calls', 1, 'khanza');
 });

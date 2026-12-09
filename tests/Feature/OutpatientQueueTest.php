@@ -42,6 +42,15 @@ beforeEach(function () {
         $table->string('peserta_prolanis')->nullable();
         $table->string('peserta_prb')->nullable();
     });
+    $schema->create('maping_poliklinik_pcare', function (Blueprint $table): void {
+        $table->string('kd_poli_rs')->primary();
+        $table->string('polisakit');
+    });
+    DB::connection('khanza')->table('maping_poliklinik_pcare')->insert([
+        ['kd_poli_rs' => 'U01', 'polisakit' => 'true'],
+        ['kd_poli_rs' => 'U02', 'polisakit' => 'true'],
+        ['kd_poli_rs' => 'ONL', 'polisakit' => 'false'],
+    ]);
 });
 
 afterEach(function () {
@@ -108,6 +117,20 @@ test('outpatient visits show matching participation data and remain visible with
         ->assertSee('PRB aktif')
         ->assertSee('Batalkan antrean BPJS')
         ->assertSee('Kamar Inap');
+});
+
+test('online and sick clinic visits are separated and calling is disabled online', function (): void {
+    $this->actingAs(User::factory()->create(['khanza_admin' => true]));
+    addOutpatientVisit('000001', 'Pasien Poli Sakit', 'D01');
+    addOutpatientVisit('000002', 'Pasien Poli Online', 'D01', 'ONL');
+    addOutpatientVisit('000003', 'Pasien Tanpa Mapping', 'D01', 'NONE');
+
+    $this->get(route('rawat-jalan.index'))->assertOk()
+        ->assertSee('Pasien Poli Sakit')->assertDontSee('Pasien Poli Online')->assertDontSee('Pasien Tanpa Mapping');
+    $this->get(route('kunjungan-online.index'))->assertOk()
+        ->assertSee('Pasien Poli Online')->assertDontSee('Pasien Poli Sakit')->assertDontSee('Pasien Tanpa Mapping')
+        ->assertDontSee('Panggil Next')->assertDontSee('outpatient-call-visit');
+    Livewire::test('rawat-jalan.queue', ['online' => true])->call('prepareCall', 'next')->assertForbidden();
 });
 
 test('outpatient search is live while the date, doctor and clinic filters wait for submission', function () {

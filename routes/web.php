@@ -3,6 +3,7 @@
 use App\Actions\CallOutpatientQueue;
 use App\Actions\KhanzaMenu;
 use App\Http\Controllers\CpptCatalogController;
+use App\Http\Controllers\CpptReferralController;
 use App\Http\Controllers\KioskController;
 use App\Http\Controllers\StockOpnameController;
 use App\Http\Middleware\EnsureKhanzaIdentity;
@@ -108,6 +109,10 @@ Route::middleware(['auth', EnsureKhanzaIdentity::class, 'verified'])->group(func
     Route::get('rawat-jalan/cppt/catalog/{type}', CpptCatalogController::class)
         ->whereIn('type', ['diagnoses', 'medicines', 'directions'])
         ->name('rawat-jalan.cppt.catalog');
+
+    Route::get('rawat-jalan/cppt/surat/rujukan/{visit}', CpptReferralController::class)
+        ->where('visit', '[0-9]{4}/[0-9]{2}/[0-9]{2}/[0-9]{6}')
+        ->can('view-khanza-cppt')->name('rawat-jalan.cppt.referral');
 
     Route::get('rawat-jalan/cppt/{section}/{visit}', fn (string $section, string $visit): View => view('cppt', [
         'section' => $section,

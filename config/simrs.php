@@ -48,5 +48,6 @@ return [
         'farmasi' => ['label' => 'Farmasi', 'icon' => 'archive-box', 'description' => 'Pelayanan resep dan obat'],
         'rawat-inap' => ['label' => 'Rawat Inap', 'icon' => 'building-office-2', 'description' => 'Bangsal dan ketersediaan tempat tidur'],
         'rawat-jalan' => ['label' => 'Rawat Jalan', 'icon' => 'users', 'description' => 'Daftar pasien dan akses CPPT'],
+        'kunjungan-online' => ['label' => 'Kunjungan Online', 'icon' => 'globe-alt', 'description' => 'Daftar pasien kunjungan online'],
     ],
 ];

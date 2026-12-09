@@ -1,27 +1,30 @@
 <section aria-labelledby="outpatient-list-title" class="visit-list-panel">
+    @php($canCallQueue = ! $online && auth()->user()->can('view-khanza-cppt'))
     <div class="visit-list-toolbar">
-        <h2 id="outpatient-list-title" class="sr-only">Daftar Pasien Rawat Jalan</h2>
-        @can('view-khanza-cppt')
+        <h2 id="outpatient-list-title" class="sr-only">{{ $online ? 'Daftar Pasien Kunjungan Online' : 'Daftar Pasien Rawat Jalan' }}</h2>
+        @if ($canCallQueue)
             <div class="flex flex-wrap items-center gap-2">
                 <flux:button type="button" size="xs" icon="speaker-wave" variant="primary" wire:click="prepareCall('direct')" class="enabled:cursor-pointer">Panggil</flux:button>
                 <flux:button type="button" size="xs" icon="forward" wire:click="prepareCall('next')" class="enabled:cursor-pointer">Panggil Next</flux:button>
                 <flux:button type="button" size="xs" icon="arrow-uturn-left" wire:click="prepareCall('skipped')" class="enabled:cursor-pointer">Panggil Skip</flux:button>
             </div>
-        @endcan
+        @endif
 
-        <x-visit-filters :options="$this->visitFilterOptions" label="Filter antrean rawat jalan" />
+        <x-visit-filters :options="$this->visitFilterOptions" :label="$online ? 'Filter kunjungan online' : 'Filter antrean rawat jalan'" />
     </div>
-    <flux:error name="queueCall" class="px-3 pb-2" />
+    @if ($canCallQueue)
+        <flux:error name="queueCall" class="px-3 pb-2" />
+    @endif
 
     @php($visits = $this->visits)
     @if ($visits === null)
-        <flux:text role="status" class="px-[15px] pb-2.5">Daftar rawat jalan Khanza sementara tidak dapat dimuat.</flux:text>
+        <flux:text role="status" class="px-[15px] pb-2.5">{{ $online ? 'Daftar kunjungan online' : 'Daftar rawat jalan' }} Khanza sementara tidak dapat dimuat.</flux:text>
     @else
         <flux:table aria-labelledby="outpatient-list-title" class="compact-table striped-table table-auto! [&_[data-flux-column]]:py-1 [&_[data-flux-cell]]:h-7 [&_[data-flux-cell]]:py-0.5" container:class="visit-table-container">
             <flux:table.columns sticky>
-                @can('view-khanza-cppt')
+                @if ($canCallQueue)
                     <flux:table.column><span class="sr-only">Pilih pasien</span></flux:table.column>
-                @endcan
+                @endif
                 <flux:table.column>Kode Dokter</flux:table.column>
                 <flux:table.column>Nama Dokter</flux:table.column>
                 <flux:table.column>No. RM</flux:table.column>
@@ -58,13 +61,13 @@
                             default => '',
                     })
                     <flux:table.row wire:key="outpatient-{{ $visit->no_rawat }}" class="{{ $rowBackground }} {{ $rowText }} [&>[data-flux-cell]]:text-inherit!">
-                        @can('view-khanza-cppt')
+                        @if ($canCallQueue)
                             <flux:table.cell>
                                 <input type="radio" name="outpatient-call-visit" wire:model="selectedVisit" value="{{ $visit->no_rawat }}"
                                     aria-label="Pilih {{ $visit->nm_pasien }}" @disabled($visit->tgl_registrasi !== now('Asia/Jakarta')->toDateString() || $visit->stts === 'Batal')
                                     class="size-4 accent-teal-700 enabled:cursor-pointer" />
                             </flux:table.cell>
-                        @endcan
+                        @endif
                         <flux:table.cell>
                             @if ($visit->kd_dokter && auth()->user()->can('view-khanza-cppt') && preg_match('/\A[0-9]{4}\/[0-9]{2}\/[0-9]{2}\/[0-9]{6}\z/', $visit->no_rawat))
                                 <a href="{{ route('rawat-jalan.cppt', ['section' => 'pemeriksaan', 'visit' => $visit->no_rawat]) }}"
@@ -116,7 +119,7 @@
                     </flux:table.row>
                 @empty
                     <flux:table.row>
-                        <flux:table.cell :colspan="auth()->user()->can('view-khanza-cppt') ? 14 : 13" class="py-5">Tidak ada kunjungan rawat jalan yang sesuai dengan filter.</flux:table.cell>
+                        <flux:table.cell :colspan="$canCallQueue ? 14 : 13" class="py-5">{{ $online ? 'Tidak ada kunjungan online yang sesuai dengan filter.' : 'Tidak ada kunjungan rawat jalan yang sesuai dengan filter.' }}</flux:table.cell>
                     </flux:table.row>
                 @endforelse
             </flux:table.rows>
@@ -161,6 +164,7 @@
             </form>
         @endif
     </flux:modal>
+    @if ($canCallQueue)
     <flux:modal name="outpatient-queue-call" wire:close="cancelCall" class="w-full max-w-sm">
         @if ($callSelection !== null)
             <div class="space-y-3">
@@ -179,4 +183,5 @@
             </div>
         @endif
     </flux:modal>
+    @endif
 </section>
