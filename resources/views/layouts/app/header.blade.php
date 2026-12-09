@@ -33,6 +33,9 @@
                 </nav>
 
                 <div class="flex shrink-0 items-center gap-2 sm:gap-3">
+                    @can('view-khanza-cppt')
+                        <livewire:queue-notifications />
+                    @endcan
                     <flux:modal.trigger name="module-search" shortcut="ctrl.k">
                         <button type="button" aria-label="Cari modul" aria-keyshortcuts="Control+K"
                             class="flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-indigo-100 bg-slate-50 px-3 text-xs font-[550] text-indigo-950 shadow-sm hover:border-indigo-200 hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 sm:px-4 dark:border-zinc-700 dark:bg-zinc-800 dark:text-indigo-100 dark:hover:bg-zinc-700">

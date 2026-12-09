@@ -133,6 +133,88 @@ test('online and sick clinic visits are separated and calling is disabled online
     Livewire::test('rawat-jalan.queue', ['online' => true])->call('prepareCall', 'next')->assertForbidden();
 });
 
+test('queue notifications count only overdue uncalled outpatient visits for the signed-in doctor', function (): void {
+    $this->travelTo(now('Asia/Jakarta')->setDate(2026, 11, 26)->setTime(8, 40));
+    $this->actingAs(User::factory()->create(['khanza_doctor_code' => 'D01']));
+    $db = DB::connection('khanza');
+    $schema = $db->getSchemaBuilder();
+    $schema->create('antrean_terkirim_bpjs', fn (Blueprint $table) => $table->string('no_rawat'));
+    $schema->create('antrean_fktp_attendances', function (Blueprint $table): void {
+        $table->string('no_rawat')->primary();
+        $table->dateTime('waktu_hadir')->nullable();
+    });
+    foreach (['pcare_kunjungan_umum', 'pcare_rujuk_subspesialis', 'pcare_rujuk_khusus'] as $table) {
+        $schema->create($table, fn (Blueprint $table) => $table->string('no_rawat')->primary());
+    }
+    addOutpatientVisit('000001', 'Pasien Tepat Sepuluh Menit', 'D01');
+    addOutpatientVisit('000002', 'Pasien Belum Sepuluh Menit', 'D01');
+    addOutpatientVisit('000003', 'Pasien Sudah Dipanggil', 'D01');
+    addOutpatientVisit('000004', 'Pasien Tanpa Antrean BPJS', 'D01');
+    addOutpatientVisit('000005', 'Pasien Online Uji', 'D01', 'ONL');
+    addOutpatientVisit('000006', 'Pasien Batal Uji', 'D01');
+    addOutpatientVisit('000007', 'Pasien Dokter Lain', 'D02');
+    addOutpatientVisit('000008', 'Pasien Kemarin', 'D01', 'U01', '2026-11-25');
+    $db->table('reg_periksa')->where('no_rawat', '2026/11/26/000002')->update(['jam_reg' => '08:30:01']);
+    $db->table('reg_periksa')->where('no_rawat', '2026/11/26/000006')->update(['stts' => 'Batal']);
+    foreach (['000001', '000001', '000002', '000003', '000005', '000006', '000007'] as $number) {
+        $db->table('antrean_terkirim_bpjs')->insert(['no_rawat' => '2026/11/26/'.$number]);
+    }
+    $db->table('antrean_terkirim_bpjs')->insert(['no_rawat' => '2026/11/25/000008']);
+    $db->table('antrean_fktp_attendances')->insert(['no_rawat' => '2026/11/26/000003']);
+
+    $this->get(route('dashboard'))->assertOk()->assertSeeInOrder(['Notifikasi antrean', 'Cari modul']);
+    $bell = Livewire::test('queue-notifications')
+        ->assertSee('1 pasien menunggu')->assertDontSee('Pasien Tepat Sepuluh Menit')
+        ->call('openNotifications')->assertSee('Pasien Tepat Sepuluh Menit')
+        ->assertSee(route('rawat-jalan.cppt', ['section' => 'pemeriksaan', 'visit' => '2026/11/26/000001']))
+        ->assertSee('10 menit')->assertDontSee('Pasien Belum Sepuluh Menit')
+        ->assertDontSee('Pasien Sudah Dipanggil')->assertDontSee('Pasien Tanpa Antrean BPJS')
+        ->assertDontSee('Pasien Online Uji')->assertDontSee('Pasien Batal Uji')
+        ->assertDontSee('Pasien Dokter Lain')->assertDontSee('Pasien Kemarin');
+
+    $db->table('antrean_fktp_attendances')->insert(['no_rawat' => '2026/11/26/000001']);
+    $bell->call('$refresh')->assertDontSee('Pasien Tepat Sepuluh Menit')
+        ->assertSee('Tidak ada pasien yang melewati batas waktu tunggu.');
+});
+
+test('service notifications age from confirmed attendance and clear for any PCare visit type', function (): void {
+    $this->travelTo(now('Asia/Jakarta')->setDate(2026, 11, 26)->setTime(9, 0));
+    $this->actingAs(User::factory()->create(['khanza_doctor_code' => 'D01']));
+    $db = DB::connection('khanza');
+    $schema = $db->getSchemaBuilder();
+    $schema->create('antrean_terkirim_bpjs', fn (Blueprint $table) => $table->string('no_rawat'));
+    $schema->create('antrean_fktp_attendances', function (Blueprint $table): void {
+        $table->string('no_rawat')->primary();
+        $table->dateTime('waktu_hadir')->nullable();
+    });
+    $tables = ['pcare_kunjungan_umum', 'pcare_rujuk_subspesialis', 'pcare_rujuk_khusus'];
+    foreach ([null, ...$tables, null, null] as $index => $table) {
+        $number = sprintf('%06d', $index + 1);
+        $visit = '2026/11/26/'.$number;
+        addOutpatientVisit($number, 'Layanan Uji '.$number, 'D01');
+        $db->table('antrean_fktp_attendances')->insert([
+            'no_rawat' => $visit,
+            'waktu_hadir' => match ($index) {
+                4 => '2026-11-26 08:50:01',
+                5 => null,
+                default => '2026-11-26 08:50:00',
+            },
+        ]);
+        if ($table !== null) {
+            $schema->create($table, fn (Blueprint $table) => $table->string('no_rawat')->primary());
+            $db->table($table)->insert(['no_rawat' => $visit]);
+        }
+    }
+
+    $bell = Livewire::test('queue-notifications')->assertSee('1 pasien menunggu')
+        ->call('openNotifications')->assertSee('Waktu Layanan Poli')->assertSee('Layanan Uji 000001')
+        ->assertSee(route('rawat-jalan.cppt', ['section' => 'bridging', 'visit' => '2026/11/26/000001']))
+        ->assertDontSee('Layanan Uji 000002')->assertDontSee('Layanan Uji 000003')->assertDontSee('Layanan Uji 000004')
+        ->assertDontSee('Layanan Uji 000005')->assertDontSee('Layanan Uji 000006');
+    $db->table('pcare_rujuk_khusus')->insert(['no_rawat' => '2026/11/26/000001']);
+    $bell->call('$refresh')->assertDontSee('Layanan Uji 000001');
+});
+
 test('outpatient search is live while the date, doctor and clinic filters wait for submission', function () {
     $this->actingAs(User::factory()->create());
     addOutpatientVisit('000001', 'Pasien Hari Ini', 'D01');

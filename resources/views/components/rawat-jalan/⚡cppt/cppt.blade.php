@@ -155,12 +155,23 @@
                 @elseif ($section === 'icare')
                     @include('components.rawat-jalan.cppt-icare')
                 @else
-                    <h2 class="mb-2 flex items-center gap-2 text-sm font-semibold text-workspace-heading dark:text-zinc-100 print:hidden">
-                        <span class="grid size-7 place-items-center rounded-lg bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-200">
-                            <flux:icon.clipboard-document-list aria-hidden="true" class="size-4" />
-                        </span>
-                        Pemeriksaan CPPT
-                    </h2>
+                    <div class="mb-2 flex flex-wrap items-center gap-2 print:hidden">
+                        <h2 class="flex items-center gap-2 text-sm font-semibold text-workspace-heading dark:text-zinc-100">
+                            <span class="grid size-7 place-items-center rounded-lg bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-200">
+                                <flux:icon.clipboard-document-list aria-hidden="true" class="size-4" />
+                            </span>
+                            Pemeriksaan CPPT
+                        </h2>
+                        <div class="ms-auto flex max-w-full items-center gap-3">
+                            <div class="min-w-0 [&>ol]:my-0 [&>ol]:pb-0 [&_li:not(:last-child)>span:last-child]:min-w-4">
+                                @include('components.rawat-jalan.cppt-bridging-timeline', [
+                                    'timelineLabel' => 'Tahapan antrean pemeriksaan',
+                                    'stages' => $this->examinationQueueProgress,
+                                ])
+                            </div>
+                            <livewire:rawat-jalan.queue :call-visit="$visitNumber" :key="'cppt-queue-call-'.$visitNumber" @cppt-queue-call-confirmed="$refresh" />
+                        </div>
+                    </div>
                     <form id="cppt-examination-form" wire:submit="{{ $editingExamination === null ? 'saveExamination' : 'updateExamination' }}"
                         class="compact-form space-y-4 print:hidden" wire:key="cppt-examination-form" x-data="cpptDictation"
                         x-on:keydown.enter="

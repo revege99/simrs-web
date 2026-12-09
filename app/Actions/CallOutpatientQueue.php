@@ -68,7 +68,7 @@ class CallOutpatientQueue
             if ($visit?->no_rawat !== $number || $visit->kd_poli !== $clinic) {
                 throw ValidationException::withMessages(['queueCall' => 'Antrean sudah berubah. Buka pilihan panggilan kembali.']);
             }
-            $ledger = $db->table('outpatient_queue_calls')->where($key)->first();
+            $ledger = $db->table('outpatient_queue_calls')->where($key)->lockForUpdate()->first();
             $updates = $scope + ['queue_date' => $date, 'status' => $status, 'called_at' => $ledger?->called_at ?? $now->format('Y-m-d H:i:s.u')];
 
             if ($status === 'skip') {
@@ -83,13 +83,12 @@ class CallOutpatientQueue
             $card = trim((string) $visit->no_peserta);
             $mappedClinic = trim((string) $visit->kd_poli_pcare);
             $alreadyRecorded = $db->table('antrean_fktp_attendances')->where($key)->exists();
-            $previousOutcome = $alreadyRecorded ? 'success' : $ledger?->bpjs_outcome;
-            $send = ! in_array($previousOutcome, ['success', 'pending', 'uncertain'], true)
-                && preg_match('/^[0-9]{13}$/D', $card) && $mappedClinic !== '';
             $bpjsStatus = $status === 'hadir' ? 1 : 2;
+            $validMapping = preg_match('/^[0-9]{13}$/D', $card) && $mappedClinic !== '';
+            $send = $validMapping && ! $alreadyRecorded;
             if ($send) {
                 $updates += ['bpjs_status' => $bpjsStatus, 'bpjs_outcome' => 'pending',
-                    'bpjs_called_at' => $now->toDateTimeString()];
+                    'bpjs_called_at' => $now->toDateTimeString(), 'bpjs_code' => null, 'bpjs_message' => null, 'bpjs_reference' => null];
             }
 
             $db->table('outpatient_queue_calls')->updateOrInsert($key, $updates);
@@ -102,11 +101,9 @@ class CallOutpatientQueue
             return [
                 'payload' => $send ? ['tanggalperiksa' => $date, 'kodepoli' => $mappedClinic,
                     'nomorkartu' => $card, 'status' => $bpjsStatus, 'waktu' => $now->getTimestampMs()] : null,
-                'message' => match ($previousOutcome) {
-                    'success' => 'Display diperbarui. Antrol sudah pernah menerima status pasien ini.',
-                    'pending', 'uncertain' => 'Display diperbarui. Hasil pengiriman Antrol sebelumnya perlu diperiksa.',
-                    default => 'Display diperbarui. Pastikan kartu BPJS dan mapping poli tersedia.',
-                },
+                'message' => $alreadyRecorded
+                    ? 'Display diperbarui. Antrol sudah pernah menerima status pasien ini.'
+                    : 'Display diperbarui. Pastikan kartu BPJS dan mapping poli tersedia.',
             ];
         });
 
@@ -117,14 +114,16 @@ class CallOutpatientQueue
         try {
             $reply = $this->antrol->callQueue($result['payload'], $userId, $ip);
         } catch (Throwable) {
-            $db->table('outpatient_queue_calls')->where($key)->update([
-                'bpjs_outcome' => 'uncertain', 'bpjs_message' => 'Hasil pengiriman belum pasti.',
-            ]);
-
-            return 'Display diperbarui. Hasil pengiriman Antrol belum pasti.';
+            $reply = ['outcome' => 'uncertain', 'code' => null, 'message' => 'Hasil pengiriman belum pasti.', 'reference' => null];
         }
-        $db->transaction(function () use ($db, $key, $reply, $result, $now): void {
+        $recorded = $db->transaction(function () use ($db, $key, $reply, $result, $now): bool {
+            $db->table('outpatient_queue_calls')->where($key)->lockForUpdate()->first();
+            if ($db->table('antrean_fktp_attendances')->where($key)->exists()) {
+                return true;
+            }
+
             $db->table('outpatient_queue_calls')->where($key)->update([
+                'bpjs_status' => $result['payload']['status'], 'bpjs_called_at' => $now->toDateTimeString(),
                 'bpjs_outcome' => $reply['outcome'], 'bpjs_code' => $reply['code'],
                 'bpjs_message' => $reply['message'], 'bpjs_reference' => $reply['reference'],
             ]);
@@ -137,9 +136,13 @@ class CallOutpatientQueue
                     'waktu_payload' => $payload['waktu'],
                 ]);
             }
+
+            return false;
         }, attempts: 3);
 
-        return 'Display diperbarui. Antrol: '.$reply['message'];
+        return $recorded
+            ? 'Display diperbarui. Antrol sudah pernah menerima status pasien ini.'
+            : 'Display diperbarui. Antrol: '.$reply['message'];
     }
 
     public function announce(string $mode, string $doctor, ?string $clinic, ?string $selected): ?object

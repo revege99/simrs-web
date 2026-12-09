@@ -1,5 +1,9 @@
-<section aria-labelledby="outpatient-list-title" class="visit-list-panel">
+<section @if ($callVisit === null) aria-labelledby="outpatient-list-title" class="visit-list-panel" @endif>
     @php($canCallQueue = ! $online && auth()->user()->can('view-khanza-cppt'))
+    @if ($callVisit !== null)
+        <flux:button type="button" size="xs" icon="speaker-wave" variant="primary" wire:click="prepareCall('direct')"
+            wire:loading.attr="disabled" wire:target="prepareCall" class="enabled:cursor-pointer">Panggil</flux:button>
+    @else
     <div class="visit-list-toolbar">
         <h2 id="outpatient-list-title" class="sr-only">{{ $online ? 'Daftar Pasien Kunjungan Online' : 'Daftar Pasien Rawat Jalan' }}</h2>
         @if ($canCallQueue)
@@ -164,6 +168,7 @@
             </form>
         @endif
     </flux:modal>
+    @endif
     @if ($canCallQueue)
     <flux:modal name="outpatient-queue-call" wire:close="cancelCall" class="w-full max-w-sm">
         @if ($callSelection !== null)

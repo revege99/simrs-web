@@ -25,6 +25,9 @@ new class extends Component
     #[Locked]
     public bool $online = false;
 
+    #[Locked]
+    public ?string $callVisit = null;
+
     public string $selectedVisit = '';
 
     #[Locked]
@@ -184,12 +187,17 @@ new class extends Component
         abort_if($this->online, 403);
         Gate::authorize('view-khanza-cppt');
         abort_unless(in_array($mode, ['direct', 'next', 'skipped'], true), 404);
+        abort_if($this->callVisit !== null && $mode !== 'direct', 404);
         $this->resetValidation('queueCall');
         $this->callSelection = null;
         $signedInDoctor = auth()->user()->khanza_doctor_code;
         $doctor = $signedInDoctor;
         $clinic = $selected = null;
-        if ($mode !== 'next' || $signedInDoctor === null) {
+        if ($this->callVisit !== null) {
+            $visit = $this->manageableVisit($this->callVisit)->first(['no_rawat', 'kd_dokter', 'kd_poli']);
+            abort_if($visit === null, 404);
+            [$doctor, $clinic, $selected] = [$visit->kd_dokter, $visit->kd_poli, $visit];
+        } elseif ($mode !== 'next' || $signedInDoctor === null) {
             $rows = ($this->visits ?? collect())->where('tgl_registrasi', now('Asia/Jakarta')->toDateString())->where('stts', '!=', 'Batal');
             $selected = $rows->firstWhere('no_rawat', $this->selectedVisit);
             if ($mode === 'direct' && $selected === null) {
@@ -240,6 +248,9 @@ new class extends Component
         $this->callSelection = null;
         $this->modal('outpatient-queue-call')->close();
         Flux::toast(heading: 'Pemanggilan antrean', text: $message);
+        if ($this->callVisit !== null) {
+            $this->dispatch('cppt-queue-call-confirmed');
+        }
     }
 
     public function cancelCall(): void
@@ -253,9 +264,16 @@ new class extends Component
         abort_unless(auth()->user()?->hasVerifiedEmail(), 403);
     }
 
-    public function mount(bool $online = false): void
+    public function mount(bool $online = false, ?string $callVisit = null): void
     {
         $this->online = $online;
+        $this->callVisit = $callVisit;
+        if ($callVisit !== null) {
+            Gate::authorize('view-khanza-cppt');
+
+            return;
+        }
+
         $this->initializeVisitFilters(now('Asia/Jakarta')->toDateString());
     }
 

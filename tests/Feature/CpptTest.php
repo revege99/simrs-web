@@ -349,7 +349,9 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
 
     $db->enableQueryLog();
     try {
-        $this->get(route('rawat-jalan.cppt', ['section' => 'pemeriksaan', 'visit' => $visit]))->assertOk();
+        $this->get(route('rawat-jalan.cppt', ['section' => 'pemeriksaan', 'visit' => $visit]))->assertOk()
+            ->assertSeeInOrder(['Ambil antrean: Sudah tercatat', 'Panggil: Belum tercatat'])
+            ->assertDontSee('Pendaftaran: Belum tercatat')->assertDontSee('Pelayanan: Sudah tercatat');
         expect(implode(' ', array_column($db->getQueryLog(), 'query')))->not->toContain('pcare_');
     } finally {
         $db->disableQueryLog();

@@ -127,6 +127,49 @@ test('a missing Antrol queue can be retried and a successful status is preserved
         ->and(json_decode(BridgingLogDetail::display($log->response, ''), true)['metadata']['message'])->toBe('Data tidak ditemukan');
 });
 
+test('the CPPT call button announces its visit and sends attendance to Antrol', function (string $attendance, int $status): void {
+    Http::fake(['https://antrol.example.test/antreanfktp/antrean/panggil' => Http::response(['metadata' => ['code' => 200, 'message' => 'Ok']])]);
+    $this->actingAs(User::factory()->create(['khanza_doctor_code' => 'D1']));
+    $visit = '2026/11/30/000002';
+
+    $page = Livewire::test('rawat-jalan.queue', ['callVisit' => $visit])
+        ->assertSee('Panggil')->assertDontSee('Panggil Next')
+        ->set('selectedVisit', '2026/11/30/000001')
+        ->call('prepareCall', 'direct')->assertSet('callSelection.visit', $visit)
+        ->assertSee('Hadir')->assertSee('Tidak Hadir');
+    Http::assertNothingSent();
+    $this->getJson(URL::signedRoute('rawat-jalan.queue-display.data', absolute: false))
+        ->assertOk()->assertJsonPath('latest.number', 'DR-002')->assertJsonPath('latest.patient', 'Pasien Uji 2');
+
+    $page->call('confirmCall', $attendance)->assertSet('callSelection', null);
+    Http::assertSent(fn (Request $request): bool => $request->data() === [
+        'tanggalperiksa' => '2026-11-30', 'kodepoli' => '001', 'nomorkartu' => '0000000000002',
+        'status' => $status, 'waktu' => now()->getTimestampMs(),
+    ]);
+})->with([['hadir', 1], ['tidak_hadir', 2]]);
+
+test('a previous pending or uncertain call sends normally until attendance is recorded', function (string $outcome): void {
+    $url = 'https://antrol.example.test/antreanfktp/antrean/panggil';
+    Http::fake([$url => Http::response(['metadata' => ['code' => 200, 'message' => 'Ok']])]);
+    $this->actingAs(User::factory()->create(['khanza_doctor_code' => 'D1']));
+    $number = '2026/11/30/000001';
+    DB::connection('khanza')->table('outpatient_queue_calls')->insert([
+        'no_rawat' => $number, 'queue_date' => '2026-11-30', 'status' => 'hadir',
+        'called_at' => '2026-11-30 08:55:00', 'bpjs_status' => 1, 'bpjs_outcome' => $outcome,
+    ]);
+    $page = Livewire::test('rawat-jalan.queue', ['callVisit' => $number])
+        ->call('prepareCall', 'direct')->assertDontSee('Kirim Ulang ke BPJS');
+    Http::assertNothingSent();
+    $page->call('confirmCall', 'tidak_hadir')->assertSet('callSelection', null);
+    Http::assertSent(fn (Request $request): bool => $request->url() === $url && $request['status'] === 2
+        && $request['nomorkartu'] === '0000000000001' && $request['waktu'] === now()->getTimestampMs());
+    $this->assertDatabaseHas('outpatient_queue_calls', ['no_rawat' => $number, 'bpjs_outcome' => 'success'], 'khanza');
+    $this->assertDatabaseHas('antrean_fktp_attendances', ['no_rawat' => $number, 'waktu_hadir' => null, 'waktu_tidak_hadir' => '2026-11-30 09:00:00'], 'khanza');
+    $page->call('prepareCall', 'direct')->call('confirmCall', 'hadir')
+        ->assertDispatched('toast-show', slots: ['text' => 'Display diperbarui. Antrol sudah pernah menerima status pasien ini.', 'heading' => 'Pemanggilan antrean']);
+    Http::assertSentCount(1);
+})->with(['pending', 'uncertain']);
+
 test('Next advances past skipped patients and Skip offers a separate callback', function () {
     Http::fake(['https://antrol.example.test/*' => Http::response(['metadata' => ['code' => 200, 'message' => 'Ok']])]);
     $this->actingAs(User::factory()->create(['khanza_admin' => true]));
@@ -215,7 +258,7 @@ test('Next starts without a radio selection and follows today’s registration n
         ->call('prepareCall', 'direct')->assertHasErrors('queueCall')->assertSet('callSelection', null)
         ->call('prepareCall', 'next')->assertSet('callSelection.visit', $two)
         ->call('confirmCall', 'hadir');
-    Http::assertNothingSent();
+    Http::assertSentCount(1);
     $this->assertDatabaseHas('antripoli', ['kd_dokter' => 'D1', 'tanggal' => '2026-11-30', 'no_rawat' => $two], 'khanza');
     $this->assertDatabaseMissing('antripoli', ['kd_dokter' => 'D1', 'tanggal' => '2026-11-29'], 'khanza');
     $this->assertDatabaseHas('antripoli', ['kd_dokter' => 'D2', 'tanggal' => '2026-11-29'], 'khanza');

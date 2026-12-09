@@ -1221,6 +1221,15 @@ new class extends Component
     }
 
     #[Computed]
+    public function examinationQueueProgress(): array
+    {
+        abort_unless($this->section === 'pemeriksaan', 404);
+        $this->visit;
+
+        return array_map(fn (array $tables): ?bool => $this->hasBridgingStage($tables), self::ANTROL_STAGES);
+    }
+
+    #[Computed]
     public function icarePrerequisites(): array
     {
         abort_unless($this->section === 'icare' && auth()->user()->khanza_doctor_code !== null, 403);
