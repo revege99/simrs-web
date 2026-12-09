@@ -27,6 +27,7 @@
                 <flux:table.column>No. RM</flux:table.column>
                 <flux:table.column>Nama Pasien</flux:table.column>
                 <flux:table.column>No. Rawat</flux:table.column>
+                <flux:table.column>Sumber</flux:table.column>
                 <flux:table.column>Poliklinik</flux:table.column>
                 <flux:table.column>Jenis Bayar</flux:table.column>
                 <flux:table.column>Status</flux:table.column>
@@ -93,6 +94,7 @@
                             <span class="font-[550]">{{ $visit->nm_pasien ?? '—' }}</span>
                         </flux:table.cell>
                         <flux:table.cell class="whitespace-nowrap tabular-nums">{{ $visit->no_rawat }}</flux:table.cell>
+                        <flux:table.cell>{{ $visit->sumber ?? '—' }}</flux:table.cell>
                         <flux:table.cell>{{ $visit->nm_poli ?? '—' }}</flux:table.cell>
                         <flux:table.cell>{{ $visit->png_jawab ?? '—' }}</flux:table.cell>
                         <flux:table.cell>{{ $visit->stts ?? '—' }}</flux:table.cell>
@@ -114,7 +116,7 @@
                     </flux:table.row>
                 @empty
                     <flux:table.row>
-                        <flux:table.cell :colspan="auth()->user()->can('view-khanza-cppt') ? 13 : 12" class="py-5">Tidak ada kunjungan rawat jalan yang sesuai dengan filter.</flux:table.cell>
+                        <flux:table.cell :colspan="auth()->user()->can('view-khanza-cppt') ? 14 : 13" class="py-5">Tidak ada kunjungan rawat jalan yang sesuai dengan filter.</flux:table.cell>
                     </flux:table.row>
                 @endforelse
             </flux:table.rows>

@@ -265,15 +265,20 @@ new class extends Component
     public function visits(): ?Collection
     {
         try {
-            return $this->filteredVisitQuery()
+            $query = $this->filteredVisitQuery()
                 ->leftJoin('registrasi_prolanis as participation', 'participation.no_rawat', '=', 'visits.no_rawat')
                 ->where('visits.status_lanjut', 'Ralan')
                 ->select(
                     'visits.no_rawat', 'visits.tgl_registrasi', 'visits.kd_poli', 'visits.kd_dokter', 'doctors.nm_dokter', 'visits.no_rkm_medis', 'patients.nm_pasien',
                     'clinics.nm_poli', 'visits.kd_pj', 'payers.png_jawab', 'visits.stts', 'visits.status_bayar',
                     'participation.peserta_prolanis', 'participation.peserta_prb',
-                )
-                ->get();
+                );
+            if ($query->getConnection()->getSchemaBuilder()->hasTable('sumber_antrean')) {
+                $query->leftJoin('sumber_antrean as queue_source', 'queue_source.no_rawat', '=', 'visits.no_rawat')
+                    ->addSelect('queue_source.sumber');
+            }
+
+            return $query->get();
         } catch (QueryException) {
             return null;
         }

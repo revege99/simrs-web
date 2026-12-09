@@ -74,6 +74,11 @@ test('outpatient visits show matching participation data and remain visible with
     addOutpatientVisit('000003', 'Pasien Rawat Inap Uji', 'D01', care: 'Ranap');
     $khanza = DB::connection('khanza');
     $khanza->table('reg_periksa')->where('no_rawat', '2026/11/26/000002')->update(['stts' => 'Batal']);
+    $khanza->getSchemaBuilder()->create('sumber_antrean', function (Blueprint $table): void {
+        $table->string('no_rawat', 17)->primary();
+        $table->enum('sumber', ['MJKN', 'Bridging']);
+    });
+    $khanza->table('sumber_antrean')->insert(['no_rawat' => '2026/11/26/000001', 'sumber' => 'MJKN']);
     $khanza->table('dokter')->insert(['kd_dokter' => 'D01', 'nm_dokter' => 'Dokter Uji']);
     $khanza->table('poliklinik')->insert(['kd_poli' => 'U01', 'nm_poli' => 'Poli Uji']);
     $khanza->table('penjab')->insert(['kd_pj' => 'P01', 'png_jawab' => 'Penjamin Uji']);
@@ -92,6 +97,7 @@ test('outpatient visits show matching participation data and remain visible with
     Livewire::test('rawat-jalan.queue')
         ->assertSee('Pasien Prolanis Uji')
         ->assertSee('Pasien Tanpa Program')
+        ->assertSee('Sumber')->assertSee('MJKN')
         ->assertSee('bg-amber-50!')
         ->assertDontSee('Pasien Rawat Inap Uji')
         ->assertSee('Dokter Uji')
