@@ -6,6 +6,8 @@
     <div class="flex min-h-0 flex-1 flex-col gap-2 md:flex-row">
         <aside class="shrink-0 overflow-x-auto rounded-xl border border-workspace-line bg-white p-2 md:w-44 dark:border-zinc-800 dark:bg-zinc-900 print:hidden">
             <nav aria-label="Menu CPPT" class="flex w-max min-w-full gap-1 md:w-full md:flex-col">
+                <flux:button type="button" size="sm" variant="ghost" icon="clock" wire:click="openPatientHistory"
+                    class="w-full justify-start! text-xs! enabled:cursor-pointer">Riwayat Kunjungan</flux:button>
                 @foreach ($fields['sections'] as $key => [$label, $icon])
                     @continue($key === 'icare' && auth()->user()->khanza_doctor_code === null)
                     <a href="{{ route('rawat-jalan.cppt', ['section' => $key, 'visit' => $visitNumber]) }}"
@@ -19,8 +21,6 @@
                         {{ $label }}
                     </a>
                 @endforeach
-                <flux:button type="button" size="sm" variant="ghost" icon="clock" wire:click="openPatientHistory"
-                    class="w-full justify-start! text-xs! enabled:cursor-pointer">Riwayat Kunjungan</flux:button>
                 <flux:dropdown position="bottom" align="start">
                     <flux:button type="button" size="sm" variant="ghost" icon="document-text" icon:trailing="chevron-down"
                         class="w-full justify-start! text-xs! enabled:cursor-pointer">Surat-surat</flux:button>
