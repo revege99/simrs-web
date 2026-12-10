@@ -24,7 +24,11 @@ class WriteKhanzaRegistration
             $doctor = $khanza->table('dokter')
                 ->where('kd_dokter', $data['doctorCode'])->where('status', '1')->lockForUpdate()->first(['kd_dokter']);
 
-            $original = $originalVisitNumber === null ? null : $this->lockMutableVisit($khanza, $originalVisitNumber);
+            $original = $originalVisitNumber === null ? null : $this->lockMutableVisit(
+                $khanza,
+                $originalVisitNumber,
+                requireUnlinked: $data['visitNumber'] !== $originalVisitNumber,
+            );
 
             if ($original !== null && $this->version($original) !== $version) {
                 throw ValidationException::withMessages(['visitAction' => 'Registrasi sudah berubah di Khanza. Buka ulang form edit.']);
@@ -81,8 +85,10 @@ class WriteKhanzaRegistration
             [$age, $ageUnit] = $this->ageAtRegistration($patient->tgl_lahir, $data['registrationDate']);
 
             $existingPatient = $original !== null && $original->no_rkm_medis === $data['medicalRecordNumber'];
-            $existingTariff = $existingPatient && $original->kd_poli === $data['clinicCode']
-                && $original->tgl_registrasi === $data['registrationDate'];
+            $sameClinic = $original !== null && $original->kd_poli === $data['clinicCode'];
+            $sameDate = $original !== null && $original->tgl_registrasi === $data['registrationDate'];
+            $samePatientAndDate = $existingPatient && $sameDate;
+            $existingTariff = $samePatientAndDate && $sameClinic;
 
             $values = [
                 'no_rawat' => $data['visitNumber'],
@@ -96,15 +102,18 @@ class WriteKhanzaRegistration
                 'almt_pj' => $existingPatient ? $original->almt_pj : mb_substr($address, 0, 200),
                 'hubunganpj' => $existingPatient ? $original->hubunganpj : $patient->keluarga,
                 'biaya_reg' => $existingTariff ? $original->biaya_reg : ($newPatient ? $clinic->registrasi : $clinic->registrasilama),
-                'stts_daftar' => $newPatient ? 'Baru' : 'Lama',
+                'stts_daftar' => $samePatientAndDate ? $original->stts_daftar : ($newPatient ? 'Baru' : 'Lama'),
                 'kd_pj' => $data['payerCode'],
-                'umurdaftar' => $age,
-                'sttsumur' => $ageUnit,
-                'status_poli' => $returningToClinic ? 'Lama' : 'Baru',
+                'umurdaftar' => $samePatientAndDate ? $original->umurdaftar : $age,
+                'sttsumur' => $samePatientAndDate ? $original->sttsumur : $ageUnit,
+                'status_poli' => $existingPatient && $sameClinic ? $original->status_poli : ($returningToClinic ? 'Lama' : 'Baru'),
             ];
 
-            if ($originalVisitNumber !== null) {
-                $khanza->table('reg_periksa')->where('no_rawat', $originalVisitNumber)->update($values);
+            if ($original !== null) {
+                $changes = array_diff_assoc($values, (array) $original);
+                if ($changes !== []) {
+                    $khanza->table('reg_periksa')->where('no_rawat', $originalVisitNumber)->update($changes);
+                }
             } else {
                 $visits->insert($values + [
                     'stts' => 'Belum',
@@ -142,7 +151,7 @@ class WriteKhanzaRegistration
         }, attempts: 3);
     }
 
-    private function lockMutableVisit(Connection $khanza, string $visitNumber): object
+    private function lockMutableVisit(Connection $khanza, string $visitNumber, bool $requireUnlinked = true): object
     {
         $visit = $khanza->table('reg_periksa')->where('no_rawat', $visitNumber)->lockForUpdate()->first();
 
@@ -155,7 +164,7 @@ class WriteKhanzaRegistration
         }
 
         if ($khanza->table('billing')->where('no_rawat', $visitNumber)->lockForUpdate()->first(['no_rawat']) !== null
-            || $this->hasRelatedRecords($khanza, $visitNumber)) {
+            || ($requireUnlinked && $this->hasRelatedRecords($khanza, $visitNumber))) {
             throw ValidationException::withMessages(['visitAction' => 'Kunjungan sudah memiliki billing atau data terkait di Khanza.']);
         }
 

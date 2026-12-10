@@ -535,7 +535,9 @@ test('authorized row actions load and update a visit then delete it after separa
         'status_lanjut' => 'Ralan',
         'status_bayar' => 'Belum Bayar',
         'p_jawab' => 'Penanggung Jawab Kunjungan',
+        'status_poli' => 'Lama',
     ]);
+    $connection->table('catatan_uji')->insert(['no_rawat' => '2026/11/25/000014']);
 
     $component = Livewire::test('registrasi.workspace')
         ->assertSee('Aksi kunjungan 2026/11/25/000014')
@@ -566,13 +568,26 @@ test('authorized row actions load and update a visit then delete it after separa
         ->assertHasNoErrors()
         ->assertDispatched('toast-show', dataset: ['variant' => 'info']);
 
-    expect($connection->table('reg_periksa')->where('no_rawat', '2026/11/25/000014')->value('p_jawab'))
-        ->toBe('Usulan perubahan');
+    $this->assertDatabaseHas('reg_periksa', [
+        'no_rawat' => '2026/11/25/000014',
+        'p_jawab' => 'Usulan perubahan',
+        'status_poli' => 'Lama',
+    ], 'khanza');
+    $this->assertDatabaseHas('catatan_uji', ['no_rawat' => '2026/11/25/000014'], 'khanza');
+
+    $component->call('openVisitEdit', '2026/11/25/000014')
+        ->set('visitNumber', '2026/11/25/000015')
+        ->call('confirmVisitUpdate')
+        ->call('updateVisit')
+        ->assertDispatched('toast-show', slots: [
+            'text' => 'Kunjungan sudah memiliki billing atau data terkait di Khanza.',
+            'heading' => 'Periksa data registrasi',
+        ]);
+    $this->assertDatabaseMissing('reg_periksa', ['no_rawat' => '2026/11/25/000015'], 'khanza');
 
     $numbers = ['2026/11/25/000013', '2026/11/25/000014'];
     $row = $connection->table('reg_periksa')->where('no_rawat', $numbers[1])->first();
     $connection->table('reg_periksa')->insert(array_replace((array) $row, ['no_rawat' => $numbers[0], 'no_reg' => 'AB-013']));
-    $connection->table('catatan_uji')->insert(['no_rawat' => $numbers[1]]);
     $component->set('selectedVisits', $numbers)->call('confirmVisitDeletion')
         ->assertSet('deletingVisitNumbers', $numbers)
         ->assertSee('2 registrasi')
