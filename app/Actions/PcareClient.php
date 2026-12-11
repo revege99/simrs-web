@@ -318,53 +318,37 @@ class PcareClient
         return strlen($value) <= $limit && preg_match('/^[A-Za-z0-9-]+$/D', $value) === 1;
     }
 
-    public function registerKioskVisit(string $card, string $provider, string $poli, string $date): string
+    /** @return array{state: string, identifier: ?string} */
+    public function registerKioskVisit(array $payload): array
     {
-        $settings = $this->configuration();
-        if ($settings === null) {
-            return 'rejected';
-        }
-        $headers = $this->headers($settings, (string) now()->timestamp);
-        $headers['Content-Type'] = 'text/plain';
-        $payload = [
-            'kdProviderPeserta' => $provider, 'tglDaftar' => $date, 'noKartu' => $card, 'kdPoli' => $poli,
-            'keluhan' => 'kunjungan online', 'kunjSakit' => false, 'sistole' => 0, 'diastole' => 0,
-            'beratBadan' => 0, 'tinggiBadan' => 0, 'respRate' => 0, 'lingkarPerut' => 0,
-            'heartRate' => 0, 'rujukBalik' => 0, 'kdTkp' => '10',
-        ];
-
-        $url = $this->pcareRoot($settings['pcare_url']).'/pendaftaran';
         $started = hrtime(true);
         $log = [
             'reference' => (string) Str::uuid(), 'user_id' => null, 'client_ip' => request()->ip(),
-            'service' => 'PCare', 'operation' => 'Anjungan Kunjungan Online', 'method' => 'POST', 'url' => $url,
+            'service' => 'PCare', 'operation' => 'Anjungan Kunjungan Online', 'method' => 'POST',
         ];
         $outcome = 'uncertain';
 
         try {
-            $response = BpjsRequestLog::send($log, $headers, $payload);
-
-            $metadata = $response->json('metaData') ?? $response->json('metadata');
-            $code = (int) ($metadata['code'] ?? 0);
-            $rejectionCodes = [400, 401, 403, 404, 422, 429];
-            $outcome = match (true) {
-                $response->successful() && $code === 201 && strtoupper(trim((string) ($metadata['message'] ?? ''))) === 'CREATED' => 'success',
-                in_array($response->status(), $rejectionCodes, true),
-                $response->successful() && in_array($code, $rejectionCodes, true) => 'rejected',
+            $result = $this->sendBridging('pendaftaran', $payload, $log);
+            $outcome = match ($result['state']) {
+                'success', 'rejected' => $result['state'],
                 default => 'uncertain',
             };
+
+            return [
+                'state' => $outcome === 'success' ? 'confirmed' : $outcome,
+                'identifier' => $result['identifier'],
+            ];
         } catch (ConnectionException) {
             $outcome = 'connection_error';
+        } catch (RuntimeException) {
+            // A response that cannot be decoded may still represent an accepted registration.
         } finally {
             $log['outcome'] = $outcome;
             BpjsRequestLog::store($log, $started);
         }
 
-        return match ($outcome) {
-            'success' => 'confirmed',
-            'rejected' => 'rejected',
-            default => 'uncertain',
-        };
+        return ['state' => 'uncertain', 'identifier' => null];
     }
 
     private function lookupParticipant(string $type, string $number, string $operation): ?array

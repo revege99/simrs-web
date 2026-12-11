@@ -53,18 +53,30 @@ class KioskRegistration
         $now = now('Asia/Jakarta');
         $date = $now->toDateString();
         $key = null;
+        $registration = [];
         if ($online) {
             if (blank($participant['fktp_kode'])) {
                 $this->fail('Kode FKTP peserta belum tersedia. Silakan hubungi petugas.');
             }
             $this->pcare->ensureConfigured();
             $key = hash('sha256', implode('|', [$date, $participant['noka'], $service->kd_poli_pcare]));
-            $this->confirmRemote($db, $key, $rm, $poli, $date, fn (): string => $this->pcare->registerKioskVisit(
-                $participant['noka'], $participant['fktp_kode'], $service->kd_poli_pcare, $now->format('d-m-Y'),
-            ));
+            $payload = [
+                'kdProviderPeserta' => $participant['fktp_kode'], 'tglDaftar' => $now->format('d-m-Y'),
+                'noKartu' => $participant['noka'], 'kdPoli' => $service->kd_poli_pcare,
+                'keluhan' => 'kunjungan online', 'kunjSakit' => false, 'sistole' => 0, 'diastole' => 0,
+                'beratBadan' => 0, 'tinggiBadan' => 0, 'respRate' => 0, 'lingkarPerut' => 0,
+                'heartRate' => 0, 'rujukBalik' => 0, 'kdTkp' => '10',
+            ];
+            $number = $this->confirmRemote($db, $key, $rm, $poli, $date, $payload);
+            $registration = array_replace($payload, [
+                'tglDaftar' => $date, 'nmPoli' => $service->nm_poli_pcare,
+                'kunjSakit' => 'Kunjungan Sehat', 'kdTkp' => '10 Rawat Jalan', 'lingkar_perut' => $payload['lingkarPerut'],
+                'noUrut' => $number, 'status' => 'Terkirim',
+            ]);
+            unset($registration['lingkarPerut']);
         }
 
-        return $db->transaction(function () use ($db, $choice, $participant, $rm, $doctor, $poli, $prefix, $date, $now, $key): array {
+        return $db->transaction(function () use ($db, $choice, $participant, $rm, $doctor, $poli, $prefix, $date, $now, $key, $registration): array {
             $onlineRecord = $key === null ? null : $db->table('kiosk_online_registrations')->where('request_key', $key)->lockForUpdate()->first();
             if ($onlineRecord?->no_rawat !== null) {
                 $registered = $db->table('reg_periksa')->where('no_rawat', $onlineRecord->no_rawat)
@@ -74,6 +86,10 @@ class KioskRegistration
                 }
 
                 return ['existing' => true, 'no_rawat' => $registered->no_rawat, 'no_antrean' => $registered->no_reg];
+            }
+
+            if ($key !== null && $registration['noUrut'] === null) {
+                $this->fail('Nomor urut PCare belum tersedia. Silakan hubungi petugas sebelum mengulang.');
             }
 
             $db->table('dokter')->where('kd_dokter', $doctor)->where('status', '1')->lockForUpdate()->first();
@@ -103,6 +119,9 @@ class KioskRegistration
             }
 
             if ($key !== null) {
+                $this->savePcareRegistration($db, $noRawat, $registration + [
+                    'no_rkm_medis' => $rm, 'nm_pasien' => $patient->nm_pasien,
+                ]);
                 $db->table('reg_periksa')->where('no_rawat', $noRawat)->where('stts', 'Belum')->update(['stts' => 'Sudah']);
                 $db->table('kiosk_online_registrations')->where('request_key', $key)->update(['no_rawat' => $noRawat, 'updated_at' => now()]);
             }
@@ -114,17 +133,37 @@ class KioskRegistration
         }, attempts: 3);
     }
 
-    private function confirmRemote(Connection $db, string $key, string $rm, string $poli, string $date, callable $send): void
+    private function savePcareRegistration(Connection $db, string $noRawat, array $registration): void
+    {
+        $table = $db->table('pcare_pendaftaran');
+        $existing = (clone $table)->where('no_rawat', $noRawat)->lockForUpdate()->first();
+        if ($existing?->status === 'Terkirim') {
+            if ($existing->noUrut !== $registration['noUrut'] || $existing->noKartu !== $registration['noKartu']
+                || $existing->kdPoli !== $registration['kdPoli'] || $existing->tglDaftar !== $registration['tglDaftar']) {
+                $this->fail('Pendaftaran PCare di Khanza berbeda. Silakan hubungi petugas.');
+            }
+
+            return;
+        }
+
+        $table->updateOrInsert(['no_rawat' => $noRawat], $registration);
+    }
+
+    private function confirmRemote(Connection $db, string $key, string $rm, string $poli, string $date, array $payload): ?string
     {
         $journal = $db->table('kiosk_online_registrations')->where('request_key', $key);
-        if ((clone $journal)->value('state') === 'confirmed') {
-            return;
+        $record = (clone $journal)->first(['state', 'no_rawat']);
+        if ($record?->state === 'confirmed') {
+            return $record->no_rawat === null
+                ? $this->pcare->findBridgingRegistration($payload['noKartu'], $payload['kdPoli'], $payload['tglDaftar'])
+                : null;
         }
         if ($this->todayVisit($db, $rm, $poli, $date)->where('stts', '<>', 'Belum')->exists()) {
             $this->fail('Kunjungan hari ini sudah diproses. Silakan hubungi petugas.');
         }
         $claimed = $db->table('kiosk_online_registrations')->insertOrIgnore([
-            'request_key' => $key, 'registration_date' => $date, 'state' => 'pending', 'created_at' => now(), 'updated_at' => now(),
+            'request_key' => $key, 'registration_date' => $date, 'state' => 'pending',
+            'created_at' => now(), 'updated_at' => now(),
         ]);
         if (! $claimed) {
             $claimed = (clone $journal)->where('state', 'rejected')->update(['state' => 'pending', 'updated_at' => now()]);
@@ -133,12 +172,15 @@ class KioskRegistration
             $this->fail('Pengiriman sebelumnya perlu diperiksa oleh petugas. Silakan hubungi loket.');
         }
 
-        $state = $send();
+        $result = $this->pcare->registerKioskVisit($payload);
+        $state = $result['state'];
         $journal->update(['state' => $state, 'updated_at' => now()]);
         if ($state !== 'confirmed') {
             $this->fail($state === 'rejected' ? 'Pendaftaran ditolak PCare. Silakan hubungi petugas.'
                 : 'Hasil pendaftaran PCare belum pasti. Silakan hubungi petugas sebelum mengulang.');
         }
+
+        return $result['identifier'];
     }
 
     private function todayVisit(Connection $db, string $rm, string $poli, string $date): Builder
@@ -162,7 +204,7 @@ class KioskRegistration
         return DB::connection('khanza')->table('poliklinik as p')
             ->join('maping_poliklinik_pcare as m', 'm.kd_poli_rs', '=', 'p.kd_poli')->where('p.status', '1')
             ->whereNotNull('m.kd_poli_pcare')->where('m.kd_poli_pcare', '<>', '')->orderBy('p.nm_poli')
-            ->select('p.kd_poli', 'p.nm_poli', 'm.kd_poli_pcare');
+            ->select('p.kd_poli', 'p.nm_poli', 'm.kd_poli_pcare', 'm.nm_poli_pcare');
     }
 
     private function next(iterable $numbers, string $pattern): int
