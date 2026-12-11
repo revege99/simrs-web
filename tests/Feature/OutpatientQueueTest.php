@@ -107,7 +107,7 @@ test('outpatient visits show matching participation data and remain visible with
         ->assertSee('Pasien Prolanis Uji')
         ->assertSee('Pasien Tanpa Program')
         ->assertSee('Sumber')->assertSee('MJKN')
-        ->assertSee('bg-amber-50!')
+        ->assertSee('bg-amber-300!')
         ->assertDontSee('Pasien Rawat Inap Uji')
         ->assertSee('Dokter Uji')
         ->assertSee('Poli Uji')

@@ -59,7 +59,7 @@
                             default => 'text-black dark:text-white',
                     })
                     @php($rowBackground = match (true) {
-                            $cancelled => 'bg-amber-50!',
+                            $cancelled => 'bg-amber-300!',
                             $paid => 'bg-black!',
                             $bpjs => 'bg-[#E0F5E9]!',
                             default => '',
