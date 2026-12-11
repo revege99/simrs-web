@@ -74,7 +74,7 @@
                         @endif
                         <flux:table.cell>
                             @if ($visit->kd_dokter && auth()->user()->can('view-khanza-cppt') && preg_match('/\A[0-9]{4}\/[0-9]{2}\/[0-9]{2}\/[0-9]{6}\z/', $visit->no_rawat))
-                                <a href="{{ route('rawat-jalan.cppt', ['section' => 'pemeriksaan', 'visit' => $visit->no_rawat]) }}"
+                                <a href="{{ route('rawat-jalan.cppt', ['section' => 'pemeriksaan', 'visit' => $visit->no_rawat, 'check_queue_call' => 1]) }}"
                                     aria-label="Buka CPPT untuk kode dokter {{ $visit->kd_dokter }}"
                                     class="inline-flex min-h-6 min-w-10 cursor-pointer items-center justify-center rounded-md border border-current/25 px-2 text-compact-table font-semibold tabular-nums text-inherit hover:bg-current/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current">
                                     {{ $visit->kd_dokter }}

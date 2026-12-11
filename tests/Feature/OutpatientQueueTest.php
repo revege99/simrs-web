@@ -101,6 +101,7 @@ test('outpatient visits show matching participation data and remain visible with
         ->assertDontSee('Buka billing untuk No. RM');
     $this->actingAs(User::factory()->create(['khanza_admin' => true]))
         ->get(route('rawat-jalan.index'))->assertOk()
+        ->assertSee(route('rawat-jalan.cppt', ['section' => 'pemeriksaan', 'visit' => '2026/11/26/000001', 'check_queue_call' => 1]))
         ->assertSee(route('rawat-jalan.billing', ['tab' => 'tagihan', 'visit' => '2026/11/26/000001']));
 
     Livewire::test('rawat-jalan.queue')

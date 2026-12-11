@@ -237,12 +237,14 @@ new class extends Component
     #[Locked]
     public ?array $editingExamination = null;
 
+    public bool $uncalledPatientNoticeOpen = false;
+
     public function boot(): void
     {
         Gate::authorize('view-khanza-cppt');
     }
 
-    public function mount(string $visitNumber, string $section): void
+    public function mount(string $visitNumber, string $section, bool $checkQueueCall = false): void
     {
         abort_unless(isset(self::SECTIONS[$section]), 404);
         abort_if($section === 'icare' && auth()->user()->khanza_doctor_code === null, 403);
@@ -250,6 +252,10 @@ new class extends Component
         $this->visitNumber = $visitNumber;
         $this->section = $section;
         $this->visit;
+
+        if ($section === 'pemeriksaan' && $checkQueueCall) {
+            $this->uncalledPatientNoticeOpen = $this->examinationQueueProgress['Panggil'] === false;
+        }
 
         $now = now('Asia/Jakarta');
         $this->examDate = $now->toDateString();

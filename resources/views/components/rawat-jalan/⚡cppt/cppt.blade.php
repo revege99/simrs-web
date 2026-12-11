@@ -419,6 +419,18 @@
 
     @include('components.rawat-jalan.cppt-patient-history')
 
+    @if ($section === 'pemeriksaan' && $uncalledPatientNoticeOpen)
+        <flux:modal wire:model.self="uncalledPatientNoticeOpen" aria-labelledby="cppt-uncalled-patient-heading" class="w-full max-w-sm">
+            <flux:heading id="cppt-uncalled-patient-heading">Pasien belum dipanggil</flux:heading>
+            <flux:text class="mt-2">Panggilan antrean untuk kunjungan ini belum tercatat.</flux:text>
+            <div class="mt-4 flex justify-end">
+                <flux:modal.close>
+                    <flux:button type="button" size="sm" variant="primary">Mengerti</flux:button>
+                </flux:modal.close>
+            </div>
+        </flux:modal>
+    @endif
+
     <flux:modal name="cppt-delete-records" :closable="false" wire:close="cancelDeletion"
         aria-labelledby="cppt-delete-heading" class="w-full max-w-md!">
         <x-action-confirmation heading-id="cppt-delete-heading" heading="Konfirmasi penghapusan"

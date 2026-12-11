@@ -280,6 +280,30 @@ test('a nurse opens the CPPT route and saves an examination under their Khanza s
     $this->assertDatabaseCount('pemeriksaan_ralan', 0, 'khanza');
 });
 
+test('opening an examination from the outpatient queue warns only when the call is unrecorded', function (): void {
+    $visit = cpptVisit();
+    $this->actingAs(User::factory()->create(['khanza_doctor_code' => 'D01']));
+    $params = ['section' => 'pemeriksaan', 'visit' => $visit];
+    $fromQueue = route('rawat-jalan.cppt', $params + ['check_queue_call' => 1]);
+
+    $this->get($fromQueue)->assertOk()->assertDontSee('Pasien belum dipanggil');
+
+    Schema::connection('khanza')->create('antrean_fktp_attendances', function (Blueprint $table): void {
+        $table->string('no_rawat')->primary();
+    });
+
+    $this->get($fromQueue)->assertOk()->assertSee('Pasien belum dipanggil');
+    $this->get(route('rawat-jalan.cppt', $params))->assertOk()->assertDontSee('Pasien belum dipanggil');
+
+    Livewire::test('rawat-jalan.cppt', ['visitNumber' => $visit, 'section' => 'pemeriksaan', 'checkQueueCall' => true])
+        ->assertSet('uncalledPatientNoticeOpen', true)
+        ->set('uncalledPatientNoticeOpen', false)->call('$refresh')
+        ->assertDontSee('Pasien belum dipanggil');
+
+    DB::connection('khanza')->table('antrean_fktp_attendances')->insert(['no_rawat' => $visit]);
+    $this->get($fromQueue)->assertOk()->assertDontSee('Pasien belum dipanggil');
+});
+
 test('CPPT bridging shows dated patient history and loads the form and selected details on demand', function () {
     $this->travelTo(now('Asia/Jakarta')->setDate(2026, 11, 24));
     $visit = cpptVisit();
