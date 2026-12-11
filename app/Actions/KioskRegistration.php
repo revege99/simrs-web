@@ -85,6 +85,16 @@ class KioskRegistration
                     $this->fail('Kunjungan PCare sudah tercatat. Silakan hubungi petugas.');
                 }
 
+                if (! $db->table('pcare_pendaftaran')->where('no_rawat', $registered->no_rawat)->exists()) {
+                    if ($registration['noUrut'] === null) {
+                        $this->fail('Nomor urut PCare belum dapat ditemukan. Silakan hubungi petugas.');
+                    }
+
+                    $this->savePcareRegistration($db, $registered->no_rawat, $registration + [
+                        'no_rkm_medis' => $rm, 'nm_pasien' => $db->table('pasien')->where('no_rkm_medis', $rm)->value('nm_pasien'),
+                    ]);
+                }
+
                 return ['existing' => true, 'no_rawat' => $registered->no_rawat, 'no_antrean' => $registered->no_reg];
             }
 
@@ -154,9 +164,11 @@ class KioskRegistration
         $journal = $db->table('kiosk_online_registrations')->where('request_key', $key);
         $record = (clone $journal)->first(['state', 'no_rawat']);
         if ($record?->state === 'confirmed') {
-            return $record->no_rawat === null
-                ? $this->pcare->findBridgingRegistration($payload['noKartu'], $payload['kdPoli'], $payload['tglDaftar'])
-                : null;
+            if ($record->no_rawat !== null && $db->table('pcare_pendaftaran')->where('no_rawat', $record->no_rawat)->exists()) {
+                return null;
+            }
+
+            return $this->pcare->findBridgingRegistration($payload['noKartu'], $payload['kdPoli'], $payload['tglDaftar']);
         }
         if ($this->todayVisit($db, $rm, $poli, $date)->where('stts', '<>', 'Belum')->exists()) {
             $this->fail('Kunjungan hari ini sudah diproses. Silakan hubungi petugas.');

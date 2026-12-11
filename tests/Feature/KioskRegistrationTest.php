@@ -207,6 +207,19 @@ test('online registration posts once before saving the Khanza visit and reuses t
     ], 'khanza');
     $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk();
     $this->postJson(route('kiosk.register'), kioskChoice())->assertOk()->assertJsonPath('existing', true);
+    DB::connection('khanza')->table('pcare_pendaftaran')->where('no_rawat', '2026/11/26/000001')->delete();
+    app(PcareClient::class)->shouldReceive('findBridgingRegistration')
+        ->twice()->with('0000000000001', '001', '26-11-2026')->andReturn(null, 'A007');
+
+    $this->postJson(route('kiosk.lookup'), kioskLookupData())->assertOk();
+    $this->postJson(route('kiosk.register'), kioskChoice())->assertUnprocessable();
+    $this->assertDatabaseCount('pcare_pendaftaran', 0, 'khanza');
+    $this->postJson(route('kiosk.register'), kioskChoice())->assertOk()
+        ->assertJsonPath('existing', true)->assertJsonPath('no_rawat', '2026/11/26/000001');
+    $this->assertDatabaseHas('pcare_pendaftaran', [
+        'no_rawat' => '2026/11/26/000001', 'noUrut' => 'A007', 'status' => 'Terkirim',
+    ], 'khanza');
+    $this->assertDatabaseCount('reg_periksa', 1, 'khanza');
     $this->assertDatabaseHas('sumber_antrean', ['no_rawat' => '2026/11/26/000001', 'sumber' => 'Bridging'], 'khanza');
     $this->assertDatabaseCount('sumber_antrean', 1, 'khanza');
     $this->assertDatabaseCount('pcare_pendaftaran', 1, 'khanza');
