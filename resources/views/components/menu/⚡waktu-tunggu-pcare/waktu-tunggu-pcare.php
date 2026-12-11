@@ -20,6 +20,8 @@ new class extends Component
 
     public string $filterPayerCode = '';
 
+    public string $filterCareType = '';
+
     #[Locked]
     public bool $monitoring = false;
 
@@ -88,6 +90,18 @@ new class extends Component
     }
 
     #[Computed]
+    public function careTypeOptions(): Collection
+    {
+        try {
+            return DB::connection('khanza')->table('pcare_pendaftaran')
+                ->whereNotNull('kdTkp')->where('kdTkp', '<>', '')
+                ->distinct()->orderBy('kdTkp')->pluck('kdTkp');
+        } catch (QueryException) {
+            return collect();
+        }
+    }
+
+    #[Computed]
     public function visits(): ?Collection
     {
         try {
@@ -146,6 +160,15 @@ new class extends Component
         }
 
         if ($checks === []) {
+            return collect();
+        }
+
+        if ($schema->hasTable('pcare_pendaftaran')) {
+            $query->leftJoin('pcare_pendaftaran as registration', 'registration.no_rawat', '=', 'visits.no_rawat')
+                ->addSelect('registration.noKartu as participant_number', 'registration.kdTkp as care_type')
+                ->when($this->filterCareType !== '',
+                    fn (Builder $visits) => $visits->where('registration.kdTkp', $this->filterCareType));
+        } elseif ($this->filterCareType !== '') {
             return collect();
         }
 

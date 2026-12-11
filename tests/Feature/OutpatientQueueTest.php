@@ -443,16 +443,32 @@ test('the PCare visit report combines selected visit types and excludes unmatche
         $db->table($table)->insert(['no_rawat' => '2026/11/26/'.$number, 'noKunjungan' => 'PC-'.$number]);
     }
     addOutpatientVisit('000004', 'Pasien Tanpa PCare', 'D01');
+    $schema->create('pcare_pendaftaran', function (Blueprint $table): void {
+        $table->string('no_rawat')->primary();
+        $table->string('noKartu');
+        $table->string('kdTkp');
+    });
+    $db->table('pcare_pendaftaran')->insert([
+        ['no_rawat' => '2026/11/26/000001', 'noKartu' => '0000000000001', 'kdTkp' => '10 Rawat Jalan'],
+        ['no_rawat' => '2026/11/26/000002', 'noKartu' => '0000000000002', 'kdTkp' => '20 Rawat Inap'],
+    ]);
 
     $this->get(route('dashboard'))->assertOk()->assertSee('Kunjungan PCare');
     $this->get(route('menu.show', 'kunjungan-pcare'))->assertOk()->assertSee('Jenis Kunjungan');
 
     Livewire::test('menu.waktu-tunggu-pcare', ['monitoring' => true, 'visitReport' => true])
+        ->assertSee('No. Peserta')->assertSee('Jenis Perawatan')
+        ->assertSee('0000000000001')->assertSee('10 Rawat Jalan')
+        ->assertSee('0000000000002')->assertSee('20 Rawat Inap')
         ->assertSee('No. Kunjungan')->assertDontSee('Ambil Antrean')->assertDontSee('Pelayanan')
         ->assertSee('PC-000001')->assertSee('PC-000002')->assertSee('PC-000003')
         ->assertSee('Pasien Jenis 0')->assertSee('Pasien Jenis 1')->assertSee('Pasien Jenis 2')
         ->assertDontSee('Pasien Tanpa PCare')
+        ->set('filterCareType', '20 Rawat Inap')
+        ->assertSee('Pasien Jenis 1')->assertDontSee('Pasien Jenis 0')->assertDontSee('Pasien Jenis 2')
         ->set('selectedVisitTypes', [$tables[0], $tables[2], 'reg_periksa'])
+        ->assertSee('Tidak ada kunjungan yang sesuai dengan filter.')
+        ->set('filterCareType', '')
         ->assertSee('Pasien Jenis 0')->assertDontSee('Pasien Jenis 1')->assertSee('Pasien Jenis 2')
         ->set('selectedVisitTypes', [])
         ->assertSee('Tidak ada kunjungan yang sesuai dengan filter.');

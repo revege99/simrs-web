@@ -22,8 +22,14 @@
                 </span>
                 <h1 class="text-sm font-semibold text-workspace-heading dark:text-zinc-100">{{ $title }}</h1>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
                 @if ($visitReport)
+                    <flux:select wire:model.live="filterCareType" size="sm" aria-label="Jenis Perawatan" class="w-auto!">
+                        <flux:select.option value="">Semua jenis perawatan</flux:select.option>
+                        @foreach ($this->careTypeOptions as $careType)
+                            <flux:select.option :value="$careType">{{ $careType }}</flux:select.option>
+                        @endforeach
+                    </flux:select>
                     <flux:dropdown>
                         <flux:button type="button" size="xs" icon:trailing="chevron-down" class="enabled:cursor-pointer">Jenis kunjungan ({{ count($selectedVisitTypes) }})</flux:button>
                         <flux:menu>
@@ -57,8 +63,10 @@
                 <flux:table.column>No. Rawat</flux:table.column>
                 <flux:table.column>Tgl. Reg</flux:table.column>
                 @if ($visitReport)
+                    <flux:table.column>No. Peserta</flux:table.column>
                     <flux:table.column>No. Kunjungan</flux:table.column>
                     <flux:table.column>Jenis Kunjungan</flux:table.column>
+                    <flux:table.column>Jenis Perawatan</flux:table.column>
                 @elseif ($monitoring)
                     @foreach ($stages as $stage)
                         <flux:table.column>{{ $stage }}</flux:table.column>
@@ -86,8 +94,10 @@
                         <flux:table.cell>{{ $visit->no_rawat }}</flux:table.cell>
                         <flux:table.cell>{{ $visit->tgl_registrasi }}</flux:table.cell>
                         @if ($visitReport)
+                            <flux:table.cell>{{ $visit->participant_number ?? '—' }}</flux:table.cell>
                             <flux:table.cell>{{ $visit->pcare_visit_number ?? '—' }}</flux:table.cell>
                             <flux:table.cell>{{ $visit->visit_type }}</flux:table.cell>
+                            <flux:table.cell>{{ $visit->care_type ?? '—' }}</flux:table.cell>
                         @elseif ($monitoring)
                             @foreach ($stages as $key => $stage)
                                 @php($recorded = $visit->{$key})
@@ -124,7 +134,7 @@
                     </flux:table.row>
                 @empty
                     <flux:table.row>
-                        <flux:table.cell :colspan="$visitReport ? 7 : ($monitoring || $serviceTime ? 9 : 10)" class="py-5">Tidak ada kunjungan yang sesuai dengan filter.</flux:table.cell>
+                        <flux:table.cell :colspan="$visitReport || $monitoring || $serviceTime ? 9 : 10" class="py-5">Tidak ada kunjungan yang sesuai dengan filter.</flux:table.cell>
                     </flux:table.row>
                 @endforelse
             </flux:table.rows>
