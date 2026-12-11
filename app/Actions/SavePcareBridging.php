@@ -231,10 +231,14 @@ class SavePcareBridging
                     return;
                 }
 
-                $db->transaction(function () use ($record, $destination, $values, $destinationTable, $registration): void {
+                $db->transaction(function () use ($db, $record, $destination, $values, $destinationTable, $registration): void {
                     $source = (clone $record)->lockForUpdate()->first();
                     if ($source === null || $destination->lockForUpdate()->first(['no_rawat']) !== null) {
                         $this->fail('Riwayat PCare berubah saat pengiriman. Periksa data Khanza dan PCare.');
+                    }
+
+                    if (isset($source->created_at) && $db->getSchemaBuilder()->hasColumn($destinationTable, 'created_at')) {
+                        $values['created_at'] = $source->created_at;
                     }
 
                     $destination->insert(array_replace($values, [
@@ -385,6 +389,10 @@ class SavePcareBridging
                             return;
                         }
                     }
+                    if ($table !== 'pcare_kunjungan_umum' && $db->getSchemaBuilder()->hasColumn($table, 'created_at')) {
+                        $visitRow['created_at'] = $db->raw('CURRENT_TIMESTAMP');
+                    }
+
                     $db->table($table)->updateOrInsert(
                         ['no_rawat' => $identity['no_rawat']], $identity + $visitRow + ['noKunjungan' => $number],
                     );

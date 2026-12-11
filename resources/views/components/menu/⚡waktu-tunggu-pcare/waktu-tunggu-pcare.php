@@ -122,17 +122,7 @@ new class extends Component
                 'attendance.waktu_hadir', 'attendance.waktu_tidak_hadir',
             ];
             if ($this->serviceTime) {
-                $query->select($columns)->leftJoin('pcare_kunjungan_umum as general', 'general.no_rawat', '=', 'visits.no_rawat');
-                $timestamps = ['CASE WHEN general.status = ? THEN general.created_at END'];
-                $schema = $query->getConnection()->getSchemaBuilder();
-                foreach (['subspecialty' => 'pcare_rujuk_subspesialis', 'special' => 'pcare_rujuk_khusus'] as $alias => $table) {
-                    if ($schema->hasColumn($table, 'created_at')) {
-                        $query->leftJoin($table.' as '.$alias, $alias.'.no_rawat', '=', 'visits.no_rawat');
-                        $timestamps[] = $alias.'.created_at';
-                    }
-                }
-
-                return $query->selectRaw('COALESCE('.implode(', ', $timestamps).', NULL) as served_at', ['Terkirim'])->get();
+                return $this->selectServiceTime($query->select($columns))->get();
             }
 
             $sentQueue = DB::connection('khanza')->table('antrean_terkirim_bpjs')
@@ -146,6 +136,31 @@ new class extends Component
         } catch (QueryException) {
             return null;
         }
+    }
+
+    private function selectServiceTime(Builder $query): Builder
+    {
+        $schema = $query->getConnection()->getSchemaBuilder();
+        $timestamps = [];
+        $bindings = [];
+        foreach (array_keys(self::VISIT_TYPES) as $table) {
+            if (! $schema->hasColumn($table, 'created_at')) {
+                continue;
+            }
+
+            $query->leftJoin($table, $table.'.no_rawat', '=', 'visits.no_rawat');
+            if ($table === 'pcare_kunjungan_umum') {
+                $timestamps[] = 'CASE WHEN pcare_kunjungan_umum.status = ? THEN pcare_kunjungan_umum.created_at END';
+                $bindings[] = 'Terkirim';
+            } else {
+                $timestamps[] = $table.'.created_at';
+            }
+        }
+
+        return $query->selectRaw(
+            $timestamps === [] ? 'NULL as served_at' : 'COALESCE('.implode(', ', $timestamps).', NULL) as served_at',
+            $bindings,
+        );
     }
 
     private function filterByVisitType(Builder $query): Collection

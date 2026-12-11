@@ -369,9 +369,7 @@ test('Waktu Layanan Poli uses existing PCare creation timestamps where available
         addOutpatientVisit($sequence, 'Pasien Layanan '.$index, 'D01');
         $schema->create($source, function (Blueprint $table) use ($index): void {
             $table->string('no_rawat')->primary();
-            if ($index !== 2) {
-                $table->timestamp('created_at')->nullable();
-            }
+            $table->timestamp('created_at')->nullable();
             if ($index === 0) {
                 $table->string('status');
             }
@@ -379,7 +377,7 @@ test('Waktu Layanan Poli uses existing PCare creation timestamps where available
         $service = match ($index) {
             0 => ['status' => 'Terkirim', 'created_at' => '2026-11-26 08:20:00'],
             1 => ['created_at' => '2026-11-26 08:21:00'],
-            default => [],
+            default => ['created_at' => '2026-11-26 08:22:00'],
         };
         $db->table($source)->insert(['no_rawat' => $noRawat] + $service);
         $db->table('antrean_fktp_attendances')->insert(['no_rawat' => $noRawat, 'waktu_hadir' => '2026-11-26 08:00:00']);
@@ -388,10 +386,14 @@ test('Waktu Layanan Poli uses existing PCare creation timestamps where available
     $this->get(route('dashboard'))->assertOk()->assertSee('Waktu Layanan Poli');
     addOutpatientVisit('000004', 'Pasien Batal Uji', 'D01');
     $db->table('reg_periksa')->where('no_rawat', '2026/11/26/000004')->update(['stts' => 'Batal']);
+    addOutpatientVisit('000005', 'Pasien Rujukan Lama', 'D01');
+    $db->table('pcare_rujuk_subspesialis')->insert(['no_rawat' => '2026/11/26/000005']);
     $this->get(route('pcare.service-time'))->assertOk()->assertSee('Jam Kunjungan')->assertDontSee('Waktu Payload');
-    Livewire::test('menu.waktu-tunggu-pcare', ['serviceTime' => true])
+    $page = Livewire::test('menu.waktu-tunggu-pcare', ['serviceTime' => true])
         ->assertDontSee('Pasien Batal Uji')
-        ->assertSee('08:00:00')->assertSee('08:20:00')->assertSee('08:21:00')->assertSee('Pasien Layanan 2');
+        ->assertSee('08:00:00')->assertSee('08:20:00')->assertSee('08:21:00')->assertSee('08:22:00');
+    $visits = $page->instance()->visits()->keyBy('no_rawat');
+    expect($visits['2026/11/26/000005']->served_at)->toBeNull();
 });
 
 test('doctors and outpatient nurses can open the PCare monitoring menu', function (array $profile): void {

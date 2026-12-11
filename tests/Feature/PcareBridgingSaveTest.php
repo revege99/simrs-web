@@ -30,7 +30,7 @@ beforeEach(function () {
     }
     $common = ['tglDaftar', 'no_rkm_medis', 'nm_pasien', 'noKartu', 'kdPoli', 'nmPoli', 'keluhan',
         'sistole', 'diastole', 'beratBadan', 'tinggiBadan', 'respRate', 'heartRate', 'suhu'];
-    $visit = ['noKunjungan', 'kdSadar', 'nmSadar', 'lingkarPerut', 'kdStatusPulang', 'nmStatusPulang', 'tglPulang',
+    $visit = ['created_at', 'noKunjungan', 'kdSadar', 'nmSadar', 'lingkarPerut', 'kdStatusPulang', 'nmStatusPulang', 'tglPulang',
         'kdDokter', 'nmDokter', 'kdDiag1', 'nmDiag1', 'kdDiag2', 'nmDiag2', 'kdDiag3', 'nmDiag3', 'anamnesa',
         'KdAlergiMakanan', 'NmAlergiMakanan', 'KdAlergiUdara', 'NmAlergiUdara', 'KdAlergiObat', 'NmAlergiObat',
         'KdPrognosa', 'NmPrognosa', 'terapi', 'bmhp'];
@@ -196,6 +196,7 @@ test('editing a general visit moves it to the selected referral table only after
     $source = $context['identity'] + [
         'noKunjungan' => 'K-01', 'noKartu' => $context['card'], 'tglDaftar' => '2026-11-28',
         'kdPoli' => '001', 'nmPoli' => 'Umum', 'kdStatusPulang' => '3', 'nmStatusPulang' => 'Berobat Jalan',
+        'created_at' => '2026-11-28 08:20:00',
     ];
     DB::connection('khanza')->table('pcare_kunjungan_umum')->insert($source);
     $edit = ['table' => 'pcare_kunjungan_umum', 'number' => 'K-01', 'date' => '2026-11-28', 'statusCode' => '3'];
@@ -207,7 +208,10 @@ test('editing a general visit moves it to the selected referral table only after
 
     expect($submit())->toBe('Kunjungan PCare berhasil diubah menjadi rujukan.');
     $this->assertDatabaseCount('pcare_kunjungan_umum', 0, 'khanza');
-    $this->assertDatabaseHas($table, ['no_rawat' => $source['no_rawat'], 'noKunjungan' => 'K-01', 'kdStatusPulang' => '4', 'kdTACC' => '3'], 'khanza');
+    $this->assertDatabaseHas($table, [
+        'no_rawat' => $source['no_rawat'], 'noKunjungan' => 'K-01', 'kdStatusPulang' => '4', 'kdTACC' => '3',
+        'created_at' => '2026-11-28 08:20:00',
+    ], 'khanza');
     Http::assertSentCount(2);
     Http::assertSent(function (Request $request) use ($url, $referral): bool {
         $payload = json_decode($request->body(), true);
@@ -284,6 +288,7 @@ test('PCare stores referrals only in their selected Khanza table', function (str
     });
     $this->assertDatabaseCount('pcare_kunjungan_umum', 0, 'khanza');
     $this->assertDatabaseHas($table, ['noKunjungan' => 'K-02', 'kdPPK' => '0114R050', 'kdSubSpesialis' => $subspecialist], 'khanza');
+    expect(DB::connection('khanza')->table($table)->where('noKunjungan', 'K-02')->value('created_at'))->not->toBeNull();
     $this->assertDatabaseHas('reg_periksa', ['no_rawat' => $context['identity']['no_rawat'], 'stts' => 'Sudah'], 'khanza');
 })->with([
     ['subspesialis', 'pcare_rujuk_subspesialis', null, '8'],
