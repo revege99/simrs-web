@@ -2,6 +2,12 @@
 
 return [
     'demo_login_email' => 'admin@simrs.invalid',
+    'dictation' => [
+        'enabled' => (bool) env('SIMRS_DICTATION_ENABLED', true),
+        'provider' => env('SIMRS_DICTATION_PROVIDER', 'browser_local'),
+        'language' => env('SIMRS_DICTATION_LANGUAGE', 'id-ID'),
+        'internal_ai_url' => env('SIMRS_DICTATION_INTERNAL_AI_URL'),
+    ],
     'khanza_auth' => [
         'enabled' => (bool) env('KHANZA_AUTH_ENABLED', true),
         'identifier_key' => env('KHANZA_AUTH_IDENTIFIER_KEY'),

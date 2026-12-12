@@ -1,4 +1,4 @@
-const language = { langs: ['id-ID'], processLocally: true };
+import { speechRecognitionProvider } from './speech-recognition-providers.js';
 const digits = ['nol', 'satu', 'dua', 'tiga', 'empat', 'lima', 'enam', 'tujuh', 'delapan', 'sembilan'];
 const positiveDigit = digits.slice(1).join('|');
 const hundreds = new RegExp(`^(seratus|(${positiveDigit}) ratus)(?: (.+))?$`);
@@ -40,7 +40,7 @@ export function normalizeVitalDictation(transcript, kind, field) {
     if (unit) text = text.replace(unit, '').trim();
 
     if (kind === 'ratio' || kind === 'gcs') {
-        const gcs = kind === 'gcs' ? text.match(/^e\s*(.+?)\s*v\s*(.+?)\s*m\s*(.+)$/) : null;
+        const gcs = kind === 'gcs' ? text.match(/^e\s*(.+?)\s*v\s*(.+?)(?:\s+|(?<=\d))m\s*(.+)$/) : null;
         const parts = gcs ? gcs.slice(1) : text.split(/\s*\/\s*|\s+per\s+/);
         if (!(kind === 'ratio' ? parts.length === 2 : [1, 3].includes(parts.length))) return null;
         const numbers = parts.map(part => wholeNumber(part.trim()));
@@ -58,20 +58,38 @@ export function normalizeVitalDictation(transcript, kind, field) {
     return fraction === null ? null : whole + ',' + fraction;
 }
 
-export function cpptDictation() {
+export function cpptDictation({ provider = 'browser_local', language = 'id-ID', allowOnline = false } = {}) {
     let recognition;
     let request = 0;
+    let engine;
+    let stopOnNavigation;
+    let onlineApproved = false;
+
+    function releaseSession(session) {
+        session.onstart = session.onresult = session.onerror = session.onend = null;
+        recognition = null;
+    }
 
     return {
+        online: provider === 'browser_online',
         field: null,
         trigger: null,
         label: '',
         kind: '',
-        quality: 'dictation',
+        quality: null,
         state: 'idle',
         transcript: '',
         preview: '',
         message: '',
+
+        init() {
+            stopOnNavigation = () => {
+                this.cancelSession();
+                if (this.$refs.voiceDialog?.open) this.$refs.voiceDialog.close();
+            };
+            document.addEventListener('livewire:navigating', stopOnNavigation);
+            window.addEventListener('pagehide', stopOnNavigation);
+        },
 
         async openDictation(event) {
             this.trigger = event.currentTarget;
@@ -83,29 +101,23 @@ export function cpptDictation() {
             this.state = 'checking';
             this.$refs.voiceDialog.showModal();
             await this.check();
-            if (this.$refs.voiceDialog.open && this.state === 'ready') this.start();
+            if (this.$refs.voiceDialog.open && this.state === 'ready' && (!this.online || onlineApproved)) this.start();
         },
 
         async check() {
-            const Speech = window.SpeechRecognition ?? window.webkitSpeechRecognition;
             const token = ++request;
             try {
                 if (!window.isSecureContext) {
                     throw new Error('Buka SIMRS melalui HTTPS atau localhost untuk memakai mikrofon.');
                 }
-                if (!Speech?.available || !('processLocally' in new Speech())) {
-                    throw new Error('Browser ini belum mendukung dikte lokal. Isian masih bisa diketik seperti biasa.');
+                if (this.online && !allowOnline) {
+                    throw new Error('Dikte online hanya tersedia untuk pengujian dengan data simulasi.');
                 }
-                for (const quality of ['dictation', 'command']) {
-                    const availability = await Speech.available({ ...language, quality });
-                    if (request !== token) return;
-                    if (availability === 'available' || (['downloadable', 'downloading'].includes(availability) && Speech.install)) {
-                        this.quality = quality;
-                        this.state = availability === 'available' ? 'ready' : 'install';
-                        return;
-                    }
-                }
-                throw new Error('Chrome belum menawarkan paket suara lokal Bahasa Indonesia. Tambahkan Bahasa Indonesia di chrome://settings/languages dan periksa izin mikrofon untuk SIMRS.');
+                engine ??= speechRecognitionProvider({ provider, language });
+                const readiness = await engine.check();
+                if (request !== token) return;
+                this.quality = readiness.quality ?? null;
+                this.state = readiness.state;
             } catch (error) {
                 if (request !== token) return;
                 this.state = 'unavailable';
@@ -114,11 +126,11 @@ export function cpptDictation() {
         },
 
         async install() {
-            const Speech = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+            if (this.state !== 'install' || !engine?.install) return;
             const token = ++request;
             this.state = 'checking';
             try {
-                const installed = await Speech.install({ ...language, quality: this.quality });
+                const installed = await engine.install(this.quality);
                 if (request !== token) return;
                 if (!installed) throw new Error();
                 await this.check();
@@ -131,16 +143,17 @@ export function cpptDictation() {
 
         start() {
             if (!['ready', 'review'].includes(this.state)) return;
-            const Speech = window.SpeechRecognition ?? window.webkitSpeechRecognition;
-            const session = new Speech();
+            if (this.online) onlineApproved = true;
+            let session;
+            try {
+                session = engine.createSession(this.quality);
+            } catch {
+                this.message = 'Dikte belum dapat dimulai di browser ini.';
+                return;
+            }
             recognition = session;
             this.state = 'starting';
             this.transcript = this.preview = this.message = '';
-            session.lang = 'id-ID';
-            session.processLocally = true;
-            if ('quality' in session) session.quality = this.quality;
-            session.continuous = this.quality === 'dictation';
-            session.interimResults = true;
             session.onstart = () => {
                 if (recognition === session) this.state = 'listening';
             };
@@ -154,39 +167,37 @@ export function cpptDictation() {
                 if (recognition !== session) return;
                 this.message = ({
                     'not-allowed': 'Izin mikrofon ditolak. Periksa izin situs di browser.',
+                    'service-not-allowed': 'Layanan dikte tidak diizinkan di browser ini.',
                     'audio-capture': 'Mikrofon tidak terdeteksi.',
+                    network: 'Koneksi layanan dikte terganggu. Coba lagi atau ketik isian secara manual.',
+                    'language-not-supported': 'Bahasa dikte belum didukung oleh browser ini.',
                     'no-speech': 'Suara belum terdeteksi. Silakan coba lagi.',
                 })[event.error] ?? 'Dikte terhenti. Silakan coba lagi.';
             };
             session.onend = () => {
                 if (recognition !== session) return;
-                recognition = null;
-                const finished = this.state === 'finishing';
+                releaseSession(session);
                 this.state = this.transcript ? 'review' : 'ready';
                 this.preview = this.transcript;
-                if (finished && this.transcript) this.apply();
-                else if (!this.transcript && !this.message) this.message = 'Suara belum dapat diubah menjadi teks.';
+                if (!this.transcript && !this.message) this.message = 'Suara belum dapat diubah menjadi teks.';
             };
             try {
                 session.start();
             } catch {
-                recognition = null;
+                releaseSession(session);
                 this.state = 'ready';
                 this.message = 'Mikrofon belum dapat diaktifkan.';
             }
         },
 
         finish() {
-            if (this.state === 'review') {
-                this.apply();
-                return;
-            }
             if (this.state !== 'listening' || !recognition) return;
             this.state = 'finishing';
             recognition.stop();
         },
 
         apply() {
+            if (this.state !== 'review' || !this.transcript.trim()) return;
             const field = this.field;
             if (!field?.isConnected || field.disabled || field.readOnly) {
                 this.$refs.voiceDialog.close();
@@ -223,15 +234,25 @@ export function cpptDictation() {
         },
 
         closed() {
-            this.destroy();
+            this.cancelSession();
             this.trigger?.focus();
         },
 
-        destroy() {
+        cancelSession() {
             request++;
             const session = recognition;
-            recognition = null;
-            session?.abort();
+            if (session) {
+                releaseSession(session);
+                session.abort();
+            }
+            this.state = 'idle';
+            this.transcript = this.preview = this.message = '';
+        },
+
+        destroy() {
+            document.removeEventListener('livewire:navigating', stopOnNavigation);
+            window.removeEventListener('pagehide', stopOnNavigation);
+            this.cancelSession();
         },
     };
 }

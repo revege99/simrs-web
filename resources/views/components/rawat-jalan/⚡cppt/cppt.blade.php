@@ -2,6 +2,11 @@
     @php($visit = $this->visit)
     @php($fields = $this->fields)
     @php($isBridgePage = in_array($section, ['bridging', 'icare'], true))
+    @php($dictationConfig = [
+        'provider' => config('simrs.dictation.provider'),
+        'language' => config('simrs.dictation.language'),
+        'allowOnline' => app()->environment('local', 'testing', 'staging'),
+    ])
 
     <div class="flex min-h-0 flex-1 flex-col gap-2 md:flex-row">
         <aside class="shrink-0 overflow-x-auto rounded-xl border border-workspace-line bg-teal-50/40 p-2 md:w-44 dark:border-zinc-800 dark:bg-zinc-900 print:hidden">
@@ -32,7 +37,7 @@
         </aside>
 
         <section aria-label="{{ $fields['sections'][$section][0] }}" class="visit-list-panel print:overflow-visible"
-            @if ($section === 'resep') x-data="cpptDictation" @endif>
+            @if ($section === 'resep' && config('simrs.dictation.enabled')) x-data="cpptDictation(@js($dictationConfig))" @endif>
             <header aria-label="Identitas kunjungan" class="compact-form shrink-0 border-b border-workspace-line bg-teal-50/50 px-3 py-2 dark:border-zinc-800 dark:bg-teal-950/25">
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-compact-table font-[550] text-workspace-secondary dark:text-zinc-300">
                     @if ($section !== 'bridging')
@@ -173,7 +178,8 @@
                         </div>
                     </div>
                     <form id="cppt-examination-form" wire:submit="{{ $editingExamination === null ? 'saveExamination' : 'updateExamination' }}"
-                        class="compact-form space-y-4 print:hidden" wire:key="cppt-examination-form" x-data="cpptDictation"
+                        class="compact-form space-y-4 print:hidden" wire:key="cppt-examination-form"
+                        @if (config('simrs.dictation.enabled')) x-data="cpptDictation(@js($dictationConfig))" @endif
                         x-on:keydown.enter="
                             const field = $event.target;
                             if ($event.isComposing || field.closest('dialog') || !field.matches('input, select')) return;
