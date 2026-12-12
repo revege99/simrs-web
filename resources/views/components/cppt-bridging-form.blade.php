@@ -5,7 +5,7 @@
         editing: @js($edit !== null),
         editingReferral: @js($edit !== null && filled($prefill['referral'] ?? null)),
         visitEnabled: true,
-        care: '10',
+        care: @js($prefill['careCode'] ?? '10'),
         dischargeStatus: null,
         referralEnabled: @js(filled($prefill['referral'] ?? null)),
         referralType: @js($prefill['referral'] ?? ''),
@@ -57,9 +57,9 @@
             </x-cppt-bridging-field>
             <x-cppt-bridging-field label="Perawatan">
                 <flux:select id="pcare-perawatan" name="kdTkp" x-model="care" x-on:change="dischargeStatus = null" :disabled="$edit !== null">
-                    <option value="10">10. Rawat Jalan</option>
-                    <option value="20">20. Rawat Inap</option>
-                    <option value="50">50. Promotif Preventif</option>
+                    <option value="10" @selected(($prefill['careCode'] ?? '10') === '10')>10. Rawat Jalan</option>
+                    <option value="20" @selected(($prefill['careCode'] ?? '10') === '20')>20. Rawat Inap</option>
+                    <option value="50" @selected(($prefill['careCode'] ?? '10') === '50')>50. Promotif Preventif</option>
                 </flux:select>
             </x-cppt-bridging-field>
         </div>

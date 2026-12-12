@@ -84,8 +84,11 @@ test('editing existing PCare history sends a PUT and updates Khanza only after a
     Http::preventStrayRequests();
     $url = 'https://pcare.example.test/pcare-rest/kunjungan/V1';
     Http::fake([$url => Http::sequence()
-        ->push(['metaData' => ['code' => 412], 'response' => [['field' => 'suhu', 'message' => 'suhu tidak valid']]], 412)
-        ->push(['metaData' => ['code' => 200, 'message' => 'OK']])]);
+        ->push([
+            'metaData' => ['code' => 422, 'message' => 'Perubahan ditolak.'],
+            'response' => ['errors' => [['field' => 'suhu', 'message' => 'suhu tidak valid']]],
+        ], 422)
+        ->push(['metaData' => ['code' => 200, 'message' => 'Perubahan diterima PCare.']])]);
     $context = bridgingWriteContext();
     $context['kind']['code'] = $specialCode;
     if ($referral === 'khusus') {
@@ -104,9 +107,9 @@ test('editing existing PCare history sends a PUT and updates Khanza only after a
     unset($input['tglDaftar'], $input['kunjSakit'], $input['kdTkp']);
     $submit = fn () => app(SavePcareBridging::class)->submit($input, $context, true, $referral, -1, '', $edit);
 
-    expect($submit)->toThrow(ValidationException::class, 'suhu tidak valid');
+    expect($submit)->toThrow(ValidationException::class, 'Perubahan ditolak. · suhu tidak valid');
     $this->assertDatabaseHas($table, $historical, 'khanza');
-    expect($submit())->toBe('Perubahan kunjungan PCare tersimpan.');
+    expect($submit())->toBe('Perubahan kunjungan PCare tersimpan. Pesan BPJS: Perubahan diterima PCare.');
     $this->assertDatabaseHas($table, array_replace($historical, ['suhu' => '36.4']), 'khanza');
     $this->assertDatabaseCount('pcare_pendaftaran', 0, 'khanza');
     Http::assertSentCount(2);
@@ -125,7 +128,7 @@ test('editing existing PCare history sends a PUT and updates Khanza only after a
             && ! array_key_exists('tglDaftar', $data) && ! array_key_exists('kdPoli', $data) && $routingMatches;
     });
     $loggedEdit = DB::table('bridging_logs')->where('method', 'PUT')->where('operation', 'CPPT edit kunjungan');
-    expect((clone $loggedEdit)->where('outcome', 'rejected')->where('bpjs_code', 412)->exists())->toBeTrue();
+    expect((clone $loggedEdit)->where('outcome', 'rejected')->where('bpjs_code', 422)->exists())->toBeTrue();
     $log = $loggedEdit->where('outcome', 'success')->first();
     expect($log->url)->toBe($url)
         ->and(json_decode(BridgingLogDetail::display($log->payload, ''), true)['noKunjungan'])->toBe($historical['noKunjungan'])
@@ -313,6 +316,30 @@ test('duplicate PCare registration is recovered only from a matching remote entr
     Http::assertSentCount(3);
 });
 
+test('a PCare validation message reaches CPPT even when the HTTP response is successful', function (array $details, string $expected): void {
+    Http::preventStrayRequests();
+    $message = 'Gagal simpan! Terdapat data yang tidak sesuai kriteria. Input Rentang Heart Rate adalah 30-160';
+    Http::fake([
+        'https://pcare.example.test/pcare-rest/pendaftaran' => pcareCreated('noUrut', 'A05'),
+        'https://pcare.example.test/pcare-rest/kunjungan/V1' => Http::response([
+            'response' => $details, 'metaData' => ['message' => $message, 'code' => 203],
+        ]),
+    ]);
+
+    $save = fn () => app(SavePcareBridging::class)->submit(bridgingWriteInput(), bridgingWriteContext(), true, null, -1, '');
+
+    expect($save)->toThrow(ValidationException::class, $message.$expected);
+    $this->assertDatabaseHas('pcare_pendaftaran', ['noUrut' => 'A05'], 'khanza');
+    $this->assertDatabaseCount('pcare_kunjungan_umum', 0, 'khanza');
+    $this->assertDatabaseHas('bridging_logs', ['operation' => 'CPPT kunjungan', 'bpjs_code' => 203, 'outcome' => 'rejected']);
+})->with([
+    'metadata only' => [[], ''],
+    'metadata and response details' => [
+        [['field' => 'heartRate', 'message' => '<b>Periksa nilai nadi.</b>'], ['message' => 'Isi tekanan darah.']],
+        ' · Periksa nilai nadi. · Isi tekanan darah.',
+    ],
+]);
+
 test('an uncertain log does not block a new visit POST when only registration is saved', function () {
     Http::preventStrayRequests();
     Http::fake([
@@ -324,7 +351,7 @@ test('an uncertain log does not block a new visit POST when only registration is
     $writer = app(SavePcareBridging::class);
     $save = fn () => $writer->submit(bridgingWriteInput(), bridgingWriteContext(), true, null, -1, '');
 
-    expect($save)->toThrow(ValidationException::class, 'Kunjungan belum dapat dipastikan');
+    expect($save)->toThrow(ValidationException::class, 'Kunjungan belum dapat dipastikan. Pesan BPJS: Data pendaftaran tidak ditemukan.');
     Http::assertSentCount(2);
     $this->assertDatabaseHas('pcare_pendaftaran', ['noUrut' => 'A05'], 'khanza');
     $this->assertDatabaseCount('pcare_kunjungan_umum', 0, 'khanza');

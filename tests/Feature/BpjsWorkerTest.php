@@ -95,21 +95,37 @@ test('legacy accepted and cancelled visits are not sent again', function (): voi
     $this->assertDatabaseHas('antrean_terkirim_bpjs', ['response' => 'existing data'], 'khanza');
 });
 
-test('a rejected queue waits before retrying and an ambiguous result is never retried automatically', function (): void {
+test('a rejected queue retries on the next scan and an ambiguous result stays held', function (): void {
     Http::fake(['*' => Http::sequence()
         ->push(['metadata' => ['code' => 400, 'message' => 'private rejection']], 400)
         ->push(['metadata' => ['code' => 502, 'message' => 'private gateway response']], 502)]);
     $this->artisan('service:antrean-fktp-add', ['--once' => true])->assertSuccessful();
-    $this->assertDatabaseHas('antrean_terkirim_bpjs', ['worker_state' => 'retry', 'worker_attempts' => 1, 'message' => 'ditolak_bpjs'], 'khanza');
-    $this->artisan('service:antrean-fktp-add', ['--once' => true])->assertSuccessful();
-    Http::assertSentCount(1);
-    $this->travel(6)->minutes();
+    $this->assertDatabaseHas('antrean_terkirim_bpjs', [
+        'worker_state' => 'retry', 'worker_attempts' => 1, 'message' => 'ditolak_bpjs', 'worker_retry_at' => null,
+    ], 'khanza');
+    DB::connection('khanza')->table('antrean_terkirim_bpjs')->update(['worker_retry_at' => now()->addMinutes(5)]);
     $this->artisan('service:antrean-fktp-add', ['--once' => true])->assertSuccessful();
     $this->travel(20)->minutes();
     $this->artisan('service:antrean-fktp-add', ['--once' => true])->assertSuccessful();
     Http::assertSentCount(2);
     $this->assertDatabaseCount('antrean_terkirim_bpjs', 1, 'khanza');
     $this->assertDatabaseHas('antrean_terkirim_bpjs', ['worker_state' => 'uncertain', 'worker_attempts' => 2, 'worker_http_status' => 502, 'response' => null], 'khanza');
+});
+
+test('an in-flight record stays sending even after ten minutes', function (): void {
+    Http::preventStrayRequests();
+    $visit = '2026/11/29/000001';
+    DB::connection('khanza')->table('antrean_terkirim_bpjs')->insert([
+        'no_rawat' => $visit, 'worker_key' => hash('sha256', $visit), 'worker_state' => 'sending',
+        'worker_attempts' => 1, 'tgl_kirim' => now('Asia/Jakarta')->subMinutes(20),
+    ]);
+
+    $this->artisan('service:antrean-fktp-add', ['--once' => true])->assertSuccessful();
+
+    Http::assertNothingSent();
+    $this->assertDatabaseHas('antrean_terkirim_bpjs', [
+        'no_rawat' => $visit, 'worker_state' => 'sending', 'worker_attempts' => 1,
+    ], 'khanza');
 });
 
 test('prolanis looks up the card first and logs the NO_CONTENT result once', function (): void {

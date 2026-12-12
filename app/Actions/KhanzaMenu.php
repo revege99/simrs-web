@@ -12,6 +12,12 @@ class KhanzaMenu
     {
         return $user === null ? [] : once(function () use ($user): array {
             $menus = $this->filter($user);
+            if ($user->can('manage-khanza-registration')) {
+                $menus['antrean-terkirim-pcare'] = config('simrs.additional_menus.antrean-terkirim-pcare');
+            } else {
+                unset($menus['antrean-terkirim-pcare']);
+            }
+
             if ($user->can('view-khanza-cppt')) {
                 $menus['monitoring'] = config('simrs.additional_menus.monitoring');
                 $menus['kunjungan-pcare'] = config('simrs.additional_menus.kunjungan-pcare');

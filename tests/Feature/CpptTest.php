@@ -309,8 +309,11 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
     $visit = cpptVisit();
     $db = DB::connection('khanza');
     foreach (['antrean_terkirim_bpjs', 'antrean_fktp_attendances', 'pcare_pendaftaran'] as $table) {
-        Schema::connection('khanza')->create($table, function (Blueprint $definition): void {
+        Schema::connection('khanza')->create($table, function (Blueprint $definition) use ($table): void {
             $definition->string('no_rawat')->primary();
+            if ($table === 'pcare_pendaftaran') {
+                $definition->string('kdTkp')->nullable();
+            }
         });
     }
     $db->table('antrean_terkirim_bpjs')->insert(['no_rawat' => $visit]);
@@ -425,8 +428,13 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         ->andReturn([['code' => '0114R049', 'name' => 'PPK Uji', 'class' => 'D', 'branch' => 'Cabang Uji', 'schedule' => 'Senin 08:00–12:00']]);
     $pcare->shouldReceive('bridgingParticipant')->with('0000000000001')->twice()
         ->andReturn(['card' => '0000000000001', 'type' => 'PEKERJA MANDIRI', 'gender' => 'Perempuan', 'status' => 'AKTIF', 'provider' => '0114A026'], null);
+    $db->table('pcare_pendaftaran')->insert([
+        ['no_rawat' => $visit, 'kdTkp' => '20 Rawat Inap'],
+        ['no_rawat' => $secondReferral, 'kdTkp' => '50 Promotif Preventif'],
+    ]);
     $page = Livewire::test('rawat-jalan.cppt', ['section' => 'bridging', 'visitNumber' => $visit])
         ->assertSee('Cetak rujukan RIWAYAT-SPESIALIS')->assertSee('Cetak rujukan RUJUKAN-KEDUA')
+        ->assertSee('20 Rawat Inap')->assertSee('50 Promotif Preventif')
         ->assertSee(route('rawat-jalan.cppt.referral', ['visit' => $visit]))
         ->assertSee(route('rawat-jalan.cppt.referral', ['visit' => $secondReferral]))
         ->assertSet('bridgingStartDate', '2025-11-24')
@@ -435,6 +443,7 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         ->call('openBridgingEdit', 'kunjungan', $visit)
         ->assertSet('editingBridgingVisit.number', 'RIWAYAT-UMUM')
         ->assertSet('bridgingParticipant.card', '0000000114759')
+        ->assertSee('value="20" selected', escape: false)
         ->assertSee('Edit Kunjungan PCare')
         ->assertSee('Anamnesa RIWAYAT-UMUM')
         ->assertDontSee('window.confirm(', escape: false)

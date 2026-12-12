@@ -29,6 +29,7 @@ return [
         'anjungan' => ['label' => 'Anjungan', 'icon' => 'computer-desktop', 'permission' => 'pcare_cek_kartu', 'new_tab' => true],
         'monitoring' => ['label' => 'Monitoring Bridging PCare', 'icon' => 'presentation-chart-bar', 'permission' => null],
         'kunjungan-pcare' => ['label' => 'Kunjungan PCare', 'icon' => 'clipboard-document-list', 'permission' => null],
+        'antrean-terkirim-pcare' => ['label' => 'Antrean Terkirim PCare', 'icon' => 'paper-airplane', 'permission' => null],
         'rekap-obat' => ['label' => 'Rekap Obat', 'icon' => 'chart-bar', 'permission' => 'rekap_obat_poli'],
         'rekap-pasien' => ['label' => 'Rekap Pasien', 'icon' => 'chart-bar', 'permission' => 'rekap_kunjungan'],
         'base-url-bridging' => ['label' => 'Base URL Bridging', 'icon' => 'link', 'permission' => null],

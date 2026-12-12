@@ -35,7 +35,7 @@
     @else
         <flux:table class="compact-table striped-table table-auto! whitespace-nowrap [&_[data-flux-column]]:py-1 [&_[data-flux-cell]]:h-7 [&_[data-flux-cell]]:py-0.5">
             <flux:table.columns>
-                @foreach (['Tanggal', 'Jenis', 'No. Kunjungan', 'No. Rawat', 'Masa Aktif Rujukan', 'Faskes Rujukan', 'Tanggal Rujukan', 'Poli', 'Dokter', 'Keluhan', 'Status Pengiriman', 'Spesialisasi', 'TACC', 'Alasan TACC', 'Catatan Rujukan'] as $label)
+                @foreach (['Tanggal', 'Jenis', 'Perawatan', 'No. Kunjungan', 'No. Rawat', 'Masa Aktif Rujukan', 'Faskes Rujukan', 'Tanggal Rujukan', 'Poli', 'Dokter', 'Keluhan', 'Status Pengiriman', 'Spesialisasi', 'TACC', 'Alasan TACC', 'Catatan Rujukan'] as $label)
                     <flux:table.column>{{ $label }}</flux:table.column>
                 @endforeach
                 <flux:table.column align="end" sticky>Aksi</flux:table.column>
@@ -45,6 +45,7 @@
                     <flux:table.row wire:key="pcare-{{ $record->record_type }}-{{ $record->no_rawat }}">
                         <flux:table.cell>{{ $record->tglDaftar }}</flux:table.cell>
                         <flux:table.cell><span class="font-semibold">{{ $record->type_label }}</span></flux:table.cell>
+                        <flux:table.cell>{{ $record->care_type ?: '—' }}</flux:table.cell>
                         <flux:table.cell>{{ $record->noKunjungan ?: '?' }}</flux:table.cell>
                         <flux:table.cell>{{ $record->no_rawat }}</flux:table.cell>
                         <flux:table.cell>
@@ -89,7 +90,7 @@
                         </flux:table.cell>
                     </flux:table.row>
                 @empty
-                    <flux:table.row><flux:table.cell colspan="16">Belum ada riwayat PCare untuk pasien ini.</flux:table.cell></flux:table.row>
+                    <flux:table.row><flux:table.cell colspan="17">Belum ada riwayat PCare untuk pasien ini.</flux:table.cell></flux:table.row>
                 @endforelse
             </flux:table.rows>
         </flux:table>

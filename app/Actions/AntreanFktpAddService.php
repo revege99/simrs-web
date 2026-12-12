@@ -28,9 +28,6 @@ class AntreanFktpAddService
         $date = $now->toDateString();
         $days = ['AKHAD', 'SENIN', 'SELASA', 'RABU', 'KAMIS', 'JUMAT', 'SABTU'];
         $day = $days[$now->dayOfWeek];
-        $this->ledger()->where('worker_state', 'sending')->where('tgl_kirim', '<=', $now->subMinutes(10))
-            ->update(['worker_state' => 'uncertain', 'message' => 'hasil_tidak_pasti']);
-
         $output('info', "Cek pasien BPJS tanggal {$date} ({$day}) ...");
         $processed = 0;
         $this->visits($date, $day)->chunkById(100, function ($rows) use ($run, $output, $date, &$processed): void {
@@ -74,8 +71,7 @@ class AntreanFktpAddService
             ->whereNotExists(function (Builder $query): void {
                 $query->selectRaw('1')->from('antrean_terkirim_bpjs as managed')
                     ->whereColumn('managed.no_rawat', 'rp.no_rawat')->whereNotNull('managed.worker_key')
-                    ->where(fn (Builder $blocked): Builder => $blocked->where('managed.worker_state', '<>', 'retry')
-                        ->orWhere('managed.worker_retry_at', '>', now('Asia/Jakarta')));
+                    ->where('managed.worker_state', '<>', 'retry');
             })
             ->select('rp.no_rawat', 'rp.no_reg', 'pasien.no_tlp', 'pasien.no_rkm_medis', 'pasien.no_peserta',
                 'pasien.no_ktp', 'mp.kd_poli_pcare', 'poli.nm_poli', 'md.kd_dokter_pcare', 'dokter.nm_dokter',
@@ -104,7 +100,7 @@ class AntreanFktpAddService
         $now = now('Asia/Jakarta');
         $managed = $this->ledger()->where('worker_key', $key);
         if ((clone $managed)->exists()) {
-            return $managed->where('worker_state', 'retry')->where('worker_retry_at', '<=', $now)->update([
+            return $managed->where('worker_state', 'retry')->update([
                 'worker_state' => 'sending', 'worker_attempts' => DB::raw('worker_attempts + 1'),
                 'worker_retry_at' => null, 'tgl_kirim' => $now,
             ]) === 1;
@@ -154,13 +150,13 @@ class AntreanFktpAddService
 
         $this->ledger()->where('worker_key', $key)->where('worker_state', 'sending')->update([
             'worker_state' => $state, 'status_code' => $code, 'worker_http_status' => $http,
-            'message' => $message, 'worker_retry_at' => $state === 'retry' ? now('Asia/Jakarta')->addMinutes(5) : null,
+            'message' => $message, 'worker_retry_at' => null,
         ]);
         $run->update(['last_heartbeat_at' => now()]);
         $run->increment($state === 'accepted' ? 'succeeded' : 'failed');
         $result = match ($state) {
             'accepted' => $code === 201 ? 'SUDAH TERDAFTAR' : 'BERHASIL',
-            'retry' => 'DITOLAK | coba ulang setelah 5 menit',
+            'retry' => 'DITOLAK | coba ulang pada scan berikutnya',
             default => 'PERLU REKONSILIASI',
         };
         $output($state === 'accepted' ? 'success' : 'warning', "{$noRawat} | {$result}".($http ? " | HTTP {$http}" : ''));

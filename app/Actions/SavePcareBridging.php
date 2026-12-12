@@ -4,6 +4,7 @@ namespace App\Actions;
 
 use App\Support\BpjsRequestLog;
 use DateTimeImmutable;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -22,7 +23,7 @@ class SavePcareBridging
             $withVisit = true;
             $input['tglDaftar'] = $edit['date'];
             $input['kunjSakit'] = 'true';
-            $input['kdTkp'] = '10';
+            $input['kdTkp'] = $edit['careCode'] ?? '10';
         }
         $fields = [
             'tglDaftar' => ['required', 'date_format:Y-m-d'],
@@ -219,12 +220,12 @@ class SavePcareBridging
             $moving = $destinationTable !== $edit['table'];
             $destination = $db->table($destinationTable)->where('no_rawat', $noRawat);
             if ($moving && $destination->exists()) {
-                $this->fail('Riwayat tujuan sudah tercatat di Khanza. Periksa sebelum mengubah jenis kunjungan.');
+                $this->fail('Riwayat tujuan sudah tercatat. Periksa sebelum mengubah jenis kunjungan.');
             }
 
             $cancelReferral = $moving && $destinationTable === 'pcare_kunjungan_umum';
             $registration = $cancelReferral ? $db->table('pcare_pendaftaran')->where('no_rawat', $noRawat)->first(['kdPoli', 'nmPoli']) : null;
-            $this->send('kunjungan', $payload, function () use ($db, $record, $destination, $values, $moving, $destinationTable, $registration): void {
+            $feedback = $this->send('kunjungan', $payload, function () use ($db, $record, $destination, $values, $moving, $destinationTable, $registration): void {
                 if (! $moving) {
                     $record->update($values);
 
@@ -234,7 +235,7 @@ class SavePcareBridging
                 $db->transaction(function () use ($db, $record, $destination, $values, $destinationTable, $registration): void {
                     $source = (clone $record)->lockForUpdate()->first();
                     if ($source === null || $destination->lockForUpdate()->first(['no_rawat']) !== null) {
-                        $this->fail('Riwayat PCare berubah saat pengiriman. Periksa data Khanza dan PCare.');
+                        $this->fail('Riwayat kunjungan berubah saat pengiriman.');
                     }
 
                     if (isset($source->created_at) && $db->getSchemaBuilder()->hasColumn($destinationTable, 'created_at')) {
@@ -251,11 +252,11 @@ class SavePcareBridging
                 }, attempts: 3);
             }, 'PUT');
 
-            return match (true) {
+            return (match (true) {
                 $cancelReferral => 'Rujukan PCare dibatalkan dan kunjungan umum tersimpan.',
                 $moving => 'Kunjungan PCare berhasil diubah menjadi rujukan.',
                 default => 'Perubahan kunjungan PCare tersimpan.',
-            };
+            }).$feedback;
         });
         if ($result === false) {
             $this->fail('No. Rawat ini sedang diproses. Tunggu proses selesai sebelum mencoba lagi.');
@@ -286,7 +287,7 @@ class SavePcareBridging
         if (mb_strlen($provider['code']) > 15 || mb_strlen($provider['name']) > ($special ? 225 : 100)
             || mb_strlen($subspecialist['code'] ?? '') > 5 || mb_strlen($subspecialist['name'] ?? '') > 50
             || mb_strlen($facility['code'] ?? '') > 5 || mb_strlen($facility['name'] ?? '') > 50) {
-            $this->fail('Referensi tujuan melebihi panjang kolom yang tersedia di Khanza.');
+            $this->fail('Referensi tujuan terlalu panjang untuk disimpan.');
         }
 
         $row = ['tglEstRujuk' => $date, 'kdPPK' => $provider['code'],
@@ -337,6 +338,7 @@ class SavePcareBridging
             $visitExists = $visitExists || filled($number);
         }
 
+        $registrationFeedback = '';
         if ($existing?->status === 'Terkirim') {
             if ($existing->noKartu !== $registration['noKartu'] || $existing->kdPoli !== $registration['kdPoli']
                 || $existing->tglDaftar !== $registrationRow['tglDaftar']) {
@@ -348,13 +350,13 @@ class SavePcareBridging
         } elseif ($visitExists) {
             $this->fail('Kunjungan PCare sudah tercatat. Cocokkan pendaftarannya sebelum mengirim ulang.');
         } else {
-            $this->send('pendaftaran', $registration, function (string $number) use ($db, $identity, $registrationRow): void {
+            $registrationFeedback = $this->send('pendaftaran', $registration, function (string $number) use ($db, $identity, $registrationRow): void {
                 $db->transaction(function () use ($db, $identity, $registrationRow, $number): void {
                     $record = $db->table('pcare_pendaftaran')->where('no_rawat', $identity['no_rawat'])->lockForUpdate()->first();
                     if ($record?->status === 'Terkirim') {
                         if ($record->noUrut !== $number || $record->noKartu !== $registrationRow['noKartu']
                             || $record->kdPoli !== $registrationRow['kdPoli'] || $record->tglDaftar !== $registrationRow['tglDaftar']) {
-                            $this->fail('Pendaftaran di Khanza berubah selama pengiriman.');
+                            $this->fail('Data pendaftaran berubah selama pengiriman.');
                         }
 
                         return;
@@ -367,14 +369,14 @@ class SavePcareBridging
         }
 
         if ($visit === null || $table === null) {
-            return $existing?->status === 'Terkirim' ? 'Pendaftaran PCare sudah tercatat.' : 'Pendaftaran PCare tersimpan.';
+            return $existing?->status === 'Terkirim' ? 'Pendaftaran PCare sudah tercatat.' : 'Pendaftaran PCare tersimpan.'.$registrationFeedback;
         }
         if ($visitExists) {
             return 'Kunjungan PCare sudah tercatat.';
         }
 
         try {
-            $this->send('kunjungan', $visit, function (string $number) use ($db, $identity, $table, $visitRow): void {
+            $visitFeedback = $this->send('kunjungan', $visit, function (string $number) use ($db, $identity, $table, $visitRow): void {
                 $db->transaction(function () use ($db, $identity, $table, $visitRow, $number): void {
                     $db->table('reg_periksa')->where('no_rawat', $identity['no_rawat'])
                         ->whereNotIn('stts', ['Batal', 'Sudah'])->update(['stts' => 'Sudah']);
@@ -383,7 +385,7 @@ class SavePcareBridging
                         $existing = $db->table($historyTable)->where('no_rawat', $identity['no_rawat'])->lockForUpdate()->value('noKunjungan');
                         if (filled($existing)) {
                             if ($existing !== $number || $historyTable !== $table) {
-                                $this->fail('Kunjungan di Khanza berubah selama pengiriman.');
+                                $this->fail('Data kunjungan berubah selama pengiriman.');
                             }
 
                             return;
@@ -405,10 +407,11 @@ class SavePcareBridging
             $this->fail('Pendaftaran PCare sudah tercatat. '.$failure->getMessage());
         }
 
-        return $table === 'pcare_kunjungan_umum' ? 'Kunjungan PCare tersimpan.' : 'Rujukan PCare tersimpan.';
+        return ($table === 'pcare_kunjungan_umum' ? 'Kunjungan PCare tersimpan.' : 'Rujukan PCare tersimpan.')
+            .$registrationFeedback.$visitFeedback;
     }
 
-    private function send(string $endpoint, array $payload, callable $persist, string $method = 'POST'): void
+    private function send(string $endpoint, array $payload, callable $persist, string $method = 'POST'): string
     {
         try {
             $this->pcare->ensureConfigured();
@@ -421,7 +424,7 @@ class SavePcareBridging
             'operation' => $method === 'PUT' ? 'CPPT edit kunjungan' : 'CPPT '.$endpoint,
             'method' => $method, 'url' => '{base-url}/'.$endpoint,
         ];
-        $stage = ucfirst($endpoint);
+        $stage = $method === 'PUT' ? 'Perubahan kunjungan' : ucfirst($endpoint);
 
         $started = hrtime(true);
         $result = [];
@@ -433,26 +436,39 @@ class SavePcareBridging
                 $identifier = $this->pcare->findBridgingRegistration($payload['noKartu'], $payload['kdPoli'], $payload['tglDaftar']);
             }
             if ($identifier !== null) {
+                $outcome = 'local_write_failed';
                 $persist($identifier);
                 $outcome = 'success';
             } elseif ($result['state'] === 'rejected') {
                 $outcome = 'rejected';
             }
+        } catch (ConnectionException) {
+            $outcome = 'connection_error';
         } catch (Throwable) {
             // The remote result or the local write could not be confirmed.
         } finally {
             BpjsRequestLog::store($log + ['outcome' => $outcome], $started);
         }
+        $feedback = $result['response_message'] ?? null;
+        $responseDetail = $feedback === null ? '' : ' Pesan BPJS: '.$feedback;
         if ($outcome === 'rejected') {
-            if (filled($result['validation_message'] ?? null)) {
-                throw ValidationException::withMessages(['pcareResponse' => $result['validation_message']]);
+            if ($feedback !== null) {
+                throw ValidationException::withMessages(['pcareResponse' => $feedback]);
             }
             $code = $result['bpjs_code'] ?? $result['http_status'] ?? null;
             $this->fail($stage.' ditolak PCare'.($code ? ' (kode '.$code.')' : '').'. Periksa data dan konfigurasi sebelum mencoba lagi. Ref. '.$reference);
         }
-        if ($outcome !== 'success') {
-            $this->fail($stage.' belum dapat dipastikan. Cocokkan data Khanza dan PCare sebelum mengulang. Ref. '.$reference);
+        if ($outcome === 'local_write_failed') {
+            $this->fail($stage.' diterima PCare, tetapi penyimpanan lokal gagal.'.$responseDetail.' Ref. '.$reference);
         }
+        if ($outcome === 'connection_error') {
+            $this->fail($stage.' belum dapat dipastikan karena koneksi ke PCare gagal. Ref. '.$reference);
+        }
+        if ($outcome !== 'success') {
+            $this->fail($stage.' belum dapat dipastikan.'.$responseDetail.' Ref. '.$reference);
+        }
+
+        return $feedback !== null && ! in_array(strtoupper($feedback), ['OK', 'CREATED', 'SUCCESS'], true) ? $responseDetail : '';
     }
 
     private function fail(string $message): never

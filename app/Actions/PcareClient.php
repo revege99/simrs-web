@@ -230,13 +230,27 @@ class PcareClient
         $code = (int) ($metadata['code'] ?? 0);
         $body = $response->json('response');
         $field = $endpoint === 'pendaftaran' ? 'noUrut' : 'noKunjungan';
-        if ($response->successful() && $code === 201 && is_string($body)) {
-            $body = app(BpjsResponseDecoder::class)->decode($body, $settings['consumer_id'].$settings['secret_key'].$timestamp);
+        $decodeFailed = false;
+        if (is_string($body)) {
+            $cipher = base64_decode($body, true);
+            $encrypted = is_string($cipher) && strlen($cipher) >= 16 && strlen($cipher) % 16 === 0
+                && preg_match('/^[A-Za-z0-9+\/=]+$/D', $body) === 1;
+            if ($encrypted || ($response->successful() && $code === 201)) {
+                try {
+                    $body = app(BpjsResponseDecoder::class)->decode($body, $settings['consumer_id'].$settings['secret_key'].$timestamp);
+                } catch (RuntimeException) {
+                    $decodeFailed = true;
+                    if ($encrypted) {
+                        $body = null;
+                    }
+                }
+            }
         }
         $entries = is_array($body) && array_is_list($body) ? $body : [$body];
         $identifier = null;
-        $message = (string) ($metadata['message'] ?? '');
-        $validationMessages = [];
+        $message = is_string($metadata['message'] ?? null) ? $metadata['message'] : '';
+        $responseMessages = [$message, ...$this->bridgingResponseMessages($body, $field)];
+        $hasFieldFeedback = false;
         foreach ($entries as $entry) {
             if (! is_array($entry)) {
                 continue;
@@ -244,11 +258,8 @@ class PcareClient
             $identifier ??= $entry[$field] ?? (($entry['field'] ?? null) === $field ? ($entry['message'] ?? null) : null);
             if (is_string($entry['message'] ?? null)) {
                 $message .= ' '.$entry['message'];
-                if (is_string($entry['field'] ?? null) && filled($entry['field'])) {
-                    $feedback = trim(str_replace(['<', '>'], '', strip_tags($entry['message'])));
-                    if ($feedback !== '') {
-                        $validationMessages[] = Str::limit($feedback, 160);
-                    }
+                if (($entry['field'] ?? null) !== $field && filled($entry['message'])) {
+                    $hasFieldFeedback = $hasFieldFeedback || (is_string($entry['field'] ?? null) && filled($entry['field']));
                 }
             }
         }
@@ -256,7 +267,7 @@ class PcareClient
         $confirmed = $response->successful() && $code === 201 && self::validBridgingIdentifier($field, $identifier);
         if ($method === 'PUT') {
             $expected = $payload['noKunjungan'];
-            $confirmed = $response->successful() && (
+            $confirmed = ! $decodeFailed && $response->successful() && (
                 ($code === 200 && ($identifier === '' || $identifier === $expected))
                 || ($code === 201 && $identifier === $expected)
             );
@@ -264,11 +275,15 @@ class PcareClient
         }
         $duplicate = in_array(409, [$response->status(), $code], true)
             || preg_match('/sudah\s+(?:pernah\s+)?(?:terdaftar|didaftar|mendaftar|ada)|already\s+(?:registered|exists)/i', $message);
-        $hasValidationFeedback = $validationMessages !== [] && (
+        $hasValidationFeedback = $hasFieldFeedback && (
             in_array($response->status(), [400, 412, 422], true) || in_array($code, [400, 412, 422], true)
         );
         $rejected = $hasValidationFeedback || in_array($response->status(), [400, 401, 403, 404, 422, 429], true)
-            || ($response->successful() && in_array($code, [400, 401, 403, 404, 422, 429], true));
+            || ($response->successful() && in_array($code, [203, 400, 401, 403, 404, 422, 429], true));
+        $feedback = array_filter(array_map(
+            static fn (string $text): string => trim(str_replace(['<', '>'], '', strip_tags($text))),
+            $responseMessages,
+        ), static fn (string $text): bool => $text !== '');
 
         return [
             'state' => match (true) {
@@ -281,8 +296,33 @@ class PcareClient
             'identifier' => $confirmed ? $identifier : null,
             'http_status' => $response->status(),
             'bpjs_code' => $code > 0 && $code < 1000 ? $code : null,
-            'validation_message' => $hasValidationFeedback ? implode(' · ', array_slice(array_unique($validationMessages), 0, 4)) : null,
+            'response_message' => $feedback === [] ? null : Str::limit(implode(' · ', array_unique($feedback)), 1200),
         ];
+    }
+
+    /** @return list<string> */
+    private function bridgingResponseMessages(mixed $body, string $identifierField): array
+    {
+        if (is_string($body)) {
+            return [$body];
+        }
+
+        if (! is_array($body)) {
+            return [];
+        }
+
+        $messages = [];
+        foreach ($body as $key => $value) {
+            if (is_int($key) || in_array($key, ['message', 'messages', 'error', 'errors', 'detail', 'details'], true)) {
+                if ($key === 'message' && ($body['field'] ?? null) === $identifierField) {
+                    continue;
+                }
+
+                array_push($messages, ...$this->bridgingResponseMessages($value, $identifierField));
+            }
+        }
+
+        return $messages;
     }
 
     public function findBridgingRegistration(string $card, string $poli, string $date): ?string

@@ -658,13 +658,15 @@ new class extends Component
     {
         $doctor = auth()->user()->khanza_doctor_code;
         try {
-            return DB::connection('khanza')->table(self::PCARE_HISTORY[$type][0].' as history')
+            $query = DB::connection('khanza')->table(self::PCARE_HISTORY[$type][0].' as history')
                 ->join('reg_periksa as registered', 'registered.no_rawat', '=', 'history.no_rawat')
                 ->where('history.no_rawat', $visitNumber)->where('history.no_rkm_medis', $this->visit->no_rkm_medis)
                 ->whereColumn('registered.no_rkm_medis', 'history.no_rkm_medis')
                 ->where('registered.status_lanjut', 'Ralan')->where('registered.stts', '<>', 'Batal')
                 ->when($doctor !== null, fn (Builder $query) => $query->where('registered.kd_dokter', $doctor))
-                ->first(['history.*']);
+                ->select('history.*');
+
+            return $this->selectBridgingCareType($query, 'history.no_rawat')->first();
         } catch (QueryException) {
             return null;
         }
@@ -778,6 +780,7 @@ new class extends Component
             }
         }
         $prefill = $this->bridgingPrefill;
+        $careCode = $edit === null ? ($input['kdTkp'] ?? null) : $prefill['careCode'];
         $subspecialist = $referral === 'subspesialis' ? $this->referralSubspecialist : null;
         $kind = null;
         if ($referral === 'khusus' && isset(self::SPECIAL_REFERRAL_CODES[$this->specialReferralCode])) {
@@ -796,7 +799,7 @@ new class extends Component
             'poliCode' => $prefill['poli']->kd_poli_pcare ?? '',
             'poliName' => $prefill['poli']->nm_poli_pcare ?? '',
             'complaint' => $prefill['fullComplaint'],
-            'dischargeStatus' => $this->dischargeStatusCare === ($input['kdTkp'] ?? ($edit === null ? null : '10'))
+            'dischargeStatus' => $this->dischargeStatusCare === $careCode
                 ? collect($this->dischargeStatuses)->firstWhere('code', $input['kode-status-pulang'] ?? null) : null,
             'referralDate' => $this->referralDate,
             'kind' => $kind,
@@ -809,6 +812,7 @@ new class extends Component
             ], $withVisit, $referral, $tacc === '' ? -1 : (int) $tacc, $reason, $record === null ? null : [
                 'table' => self::PCARE_HISTORY[$edit['type']][0], 'number' => $edit['number'], 'date' => $record->tglDaftar,
                 'statusCode' => $record->kdStatusPulang ?? null, 'statusName' => $record->nmStatusPulang ?? null,
+                'careCode' => $careCode,
             ]);
         } catch (ValidationException $failure) {
             $this->toastBridgingFailure($failure->validator->errors()->first());
@@ -1160,6 +1164,7 @@ new class extends Component
     private function historicalBridgingPrefill(?object $record): array
     {
         $complaint = (string) ($record->keluhan ?? '');
+        preg_match('/^(10|20|50)\b/', trim((string) ($record->care_type ?? '')), $care);
 
         return [
             'poli' => (object) ['kd_poli_pcare' => $record->kdPoli ?? '', 'nm_poli_pcare' => $record->nmPoli ?? ''],
@@ -1167,6 +1172,7 @@ new class extends Component
             'fullComplaint' => $complaint,
             'anamnesis' => $record->anamnesa ?? '',
             'registrationDate' => $record->tglDaftar ?? '',
+            'careCode' => $care[1] ?? '10',
             'dischargeDate' => $record->tglPulang ?? '',
             'referral' => $this->editingBridgingVisit['referral'],
             'taccCode' => (string) ($record->kdTACC ?? '-1'),
@@ -1308,7 +1314,9 @@ new class extends Component
 
             $today = \Carbon\CarbonImmutable::today('Asia/Jakarta');
 
-            return $db->query()->fromSub($history, 'pcare_history')
+            $query = $db->query()->fromSub($history, 'pcare_history')->select('pcare_history.*');
+
+            return $this->selectBridgingCareType($query, 'pcare_history.no_rawat')
                 ->orderByDesc('tglDaftar')->orderByDesc('no_rawat')->orderBy('record_type')
                 ->simplePaginate(20, ['*'], 'bridgingPage')
                 ->through(function (object $record) use ($today): object {
@@ -1330,6 +1338,17 @@ new class extends Component
         } catch (QueryException) {
             return null;
         }
+    }
+
+    private function selectBridgingCareType(Builder $query, string $visitColumn): Builder
+    {
+        $db = $query->getConnection();
+        if (! $db->getSchemaBuilder()->hasColumn('pcare_pendaftaran', 'kdTkp')) {
+            return $query->selectRaw('NULL as care_type');
+        }
+
+        return $query->addSelect(['care_type' => $db->table('pcare_pendaftaran')
+            ->select('kdTkp')->whereColumn('no_rawat', $visitColumn)->limit(1)]);
     }
 
     public function generatePrescriptionNumber(CpptCatalog $catalog): void
