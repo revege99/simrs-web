@@ -25,8 +25,7 @@ class ValidatePharmacyPrescription
             abort_if($recipe === null || $visit === null || $recipe->no_rawat !== $reference->no_rawat, 404);
 
             if ($recipe->status !== 'ralan' || config('simrs.pharmacy.batch_stock')
-                || $db->table('resep_dokter_racikan')->where('no_resep', $number)->lockForUpdate()->first(['no_resep'])
-                || $db->table('set_input_parsial')->where('kd_pj', $visit->kd_pj)->exists()) {
+                || $db->table('resep_dokter_racikan')->where('no_resep', $number)->lockForUpdate()->first(['no_resep'])) {
                 $this->reject('Resep ini perlu diproses di Khanza Desktop.');
             }
 

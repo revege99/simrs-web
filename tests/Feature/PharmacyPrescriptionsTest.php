@@ -109,7 +109,7 @@ test('pharmacy opens a pending validation review from a prescription link or a s
         ->assertRedirect($url);
 });
 
-test('posting a standard prescription writes a balanced journal and rolls back if accounts are missing', function () {
+test('posting a standard prescription writes a balanced journal and rolls back if accounts are missing', function (array $partialPayers): void {
     config(['simrs.pharmacy.depot' => 'AP', 'simrs.pharmacy.batch_stock' => false]);
     $this->travelTo(now('Asia/Jakarta')->setTime(10, 15, 42));
     $this->actingAs(User::factory()->create(['khanza_admin' => true]));
@@ -118,6 +118,7 @@ test('posting a standard prescription writes a balanced journal and rolls back i
     $db->table('reg_periksa')->where('no_rawat', 'RW1')->update([
         'stts' => 'Belum', 'status_bayar' => 'Belum Bayar', 'tgl_registrasi' => '2026-11-26', 'jam_reg' => '07:00:00',
     ]);
+    $db->table('set_input_parsial')->insert($partialPayers);
     $db->table('databarang')->insert([
         'kode_brng' => 'A1', 'nama_brng' => 'Obat uji', 'status' => '1', 'ralan' => 1500, 'h_beli' => 900, 'dasar' => 800,
     ]);
@@ -151,7 +152,10 @@ test('posting a standard prescription writes a balanced journal and rolls back i
     $this->assertDatabaseCount('detailjurnal', 4, 'khanza');
     expect((float) $db->table('detailjurnal')->sum('debet'))->toBe(4600.0)
         ->and((float) $db->table('detailjurnal')->sum('kredit'))->toBe(4600.0);
-});
+})->with([
+    'standard payer' => [[]],
+    'payer configured for partial entry' => [[['kd_pj' => 'PJ1']]],
+]);
 
 test('pharmacy lists prescriptions by care type, date and validation status with live search', function () {
     $this->actingAs(User::factory()->create(['khanza_admin' => true]))
