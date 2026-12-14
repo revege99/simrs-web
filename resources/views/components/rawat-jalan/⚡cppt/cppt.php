@@ -4,6 +4,7 @@ use App\Actions\CpptCatalog;
 use App\Actions\DeleteCpptRecords;
 use App\Actions\PcareClient;
 use App\Actions\ReadCpptPatientHistory;
+use App\Actions\ReadPcareVisitHistory;
 use App\Actions\SavePcareBridging;
 use App\Actions\WriteCpptCatalog;
 use Flux\Flux;
@@ -54,12 +55,6 @@ new class extends Component
     public ?string $selectedExaminerCode = null;
 
     public string $examinerSearch = '';
-
-    private const PCARE_HISTORY = [
-        'kunjungan' => ['pcare_kunjungan_umum', 'Kunjungan'],
-        'subspesialis' => ['pcare_rujuk_subspesialis', 'Rujukan Spesialis'],
-        'khusus' => ['pcare_rujuk_khusus', 'Rujukan Khusus'],
-    ];
 
     #[Locked]
     public bool $bridgingFormOpen = false;
@@ -607,7 +602,7 @@ new class extends Component
     public function openBridgingEdit(string $type, string $visitNumber): void
     {
         abort_unless($this->canSavePcareBridging, 403);
-        abort_unless($this->section === 'bridging' && isset(self::PCARE_HISTORY[$type]) && mb_strlen($visitNumber) <= 17, 404);
+        abort_unless($this->section === 'bridging' && isset(ReadPcareVisitHistory::TYPES[$type]) && mb_strlen($visitNumber) <= 17, 404);
         $record = $this->editableBridgingRecord($type, $visitNumber);
         if ($record === null || ! PcareClient::validBridgingIdentifier('noKunjungan', (string) $record->noKunjungan)
             || ! preg_match('/^[0-9]{13}$/D', (string) ($record->noKartu ?? ''))) {
@@ -658,7 +653,7 @@ new class extends Component
     {
         $doctor = auth()->user()->khanza_doctor_code;
         try {
-            $query = DB::connection('khanza')->table(self::PCARE_HISTORY[$type][0].' as history')
+            $query = DB::connection('khanza')->table(ReadPcareVisitHistory::TYPES[$type][0].' as history')
                 ->join('reg_periksa as registered', 'registered.no_rawat', '=', 'history.no_rawat')
                 ->where('history.no_rawat', $visitNumber)->where('history.no_rkm_medis', $this->visit->no_rkm_medis)
                 ->whereColumn('registered.no_rkm_medis', 'history.no_rkm_medis')
@@ -666,7 +661,7 @@ new class extends Component
                 ->when($doctor !== null, fn (Builder $query) => $query->where('registered.kd_dokter', $doctor))
                 ->select('history.*');
 
-            return $this->selectBridgingCareType($query, 'history.no_rawat')->first();
+            return app(ReadPcareVisitHistory::class)->selectBridgingCareType($query, 'history.no_rawat')->first();
         } catch (QueryException) {
             return null;
         }
@@ -810,7 +805,7 @@ new class extends Component
                 'thalassemia-hemofilia' => $this->bloodDisorderProvider, default => null,
             },
             ], $withVisit, $referral, $tacc === '' ? -1 : (int) $tacc, $reason, $record === null ? null : [
-                'table' => self::PCARE_HISTORY[$edit['type']][0], 'number' => $edit['number'], 'date' => $record->tglDaftar,
+                'table' => ReadPcareVisitHistory::TYPES[$edit['type']][0], 'number' => $edit['number'], 'date' => $record->tglDaftar,
                 'statusCode' => $record->kdStatusPulang ?? null, 'statusName' => $record->nmStatusPulang ?? null,
                 'careCode' => $careCode,
             ]);
@@ -1226,7 +1221,7 @@ new class extends Component
 
         $stages = self::ANTROL_STAGES + [
             'Pendaftaran' => ['pcare_pendaftaran'],
-            'Pelayanan' => array_column(self::PCARE_HISTORY, 0),
+            'Pelayanan' => array_column(ReadPcareVisitHistory::TYPES, 0),
         ];
 
         return array_map(fn (array $tables): ?bool => $this->hasBridgingStage($tables), $stages);
@@ -1278,77 +1273,12 @@ new class extends Component
     public function bridgingHistory(): ?Paginator
     {
         abort_unless($this->section === 'bridging', 404);
-        $rm = $this->visit->no_rkm_medis;
-        $db = DB::connection('khanza');
-        $history = null;
-        $start = $this->bridgingPeriod['bridgingStartDate'] ?? null;
-        $end = $this->bridgingPeriod['bridgingEndDate'] ?? null;
-        $details = [
-            'doctor' => ['nmDokter'], 'complaint' => ['keluhan'], 'sent_status' => ['status'],
-            'facility' => ['nmPPK', 'NmPPKRujukanKhusus', 'kdPPK'], 'referral_date' => ['tglEstRujuk'],
-            'specialty' => ['nmSubSpesialis', 'nmKhusus'], 'tacc' => ['nmTACC'],
-            'tacc_reason' => ['alasanTACC'], 'referral_note' => ['catatan'],
-        ];
 
-        try {
-            $schema = $db->getSchemaBuilder();
-            $grammar = $db->getQueryGrammar();
-            foreach (self::PCARE_HISTORY as $type => [$table, $label]) {
-                $columns = $schema->getColumnListing($table);
-                $query = $db->table($table)->where('no_rkm_medis', $rm)
-                    ->when($start, fn (Builder $query) => $query->where('tglDaftar', '>=', $start))
-                    ->when($end, fn (Builder $query) => $query->where('tglDaftar', '<=', $end))
-                    ->select('no_rawat', 'noKunjungan', 'tglDaftar', 'nmPoli')
-                    ->selectRaw('? as record_type, ? as type_label', [$type, $label]);
-                foreach ($details as $alias => $candidates) {
-                    $available = array_map($grammar->wrap(...), array_intersect($candidates, $columns));
-                    $expression = match (count($available)) {
-                        0 => 'null',
-                        1 => reset($available),
-                        default => 'coalesce('.implode(', ', $available).')',
-                    };
-                    $query->selectRaw($expression.' as '.$grammar->wrap($alias));
-                }
-                $history = $history === null ? $query : $history->unionAll($query);
-            }
-
-            $today = \Carbon\CarbonImmutable::today('Asia/Jakarta');
-
-            $query = $db->query()->fromSub($history, 'pcare_history')->select('pcare_history.*');
-
-            return $this->selectBridgingCareType($query, 'pcare_history.no_rawat')
-                ->orderByDesc('tglDaftar')->orderByDesc('no_rawat')->orderBy('record_type')
-                ->simplePaginate(20, ['*'], 'bridgingPage')
-                ->through(function (object $record) use ($today): object {
-                    if ($record->record_type === 'subspesialis'
-                        && validator(['date' => $record->tglDaftar], ['date' => 'required|date_format:Y-m-d'])->passes()) {
-                        $issued = \Carbon\CarbonImmutable::parse($record->tglDaftar, 'Asia/Jakarta')->startOfDay();
-                        $expires = $issued->addDays(90);
-                        $record->referral_expiry = $expires->format('d/m/Y');
-                        $record->referral_status = match (true) {
-                            $today->lt($issued) => 'Belum aktif',
-                            $today->gte($expires) => 'Kedaluwarsa',
-                            default => (int) $today->diffInDays($expires).' hari tersisa',
-                        };
-                        $record->referral_active = $today->gte($issued) && $today->lt($expires);
-                    }
-
-                    return $record;
-                });
-        } catch (QueryException) {
-            return null;
-        }
-    }
-
-    private function selectBridgingCareType(Builder $query, string $visitColumn): Builder
-    {
-        $db = $query->getConnection();
-        if (! $db->getSchemaBuilder()->hasColumn('pcare_pendaftaran', 'kdTkp')) {
-            return $query->selectRaw('NULL as care_type');
-        }
-
-        return $query->addSelect(['care_type' => $db->table('pcare_pendaftaran')
-            ->select('kdTkp')->whereColumn('no_rawat', $visitColumn)->limit(1)]);
+        return app(ReadPcareVisitHistory::class)->forPatient(
+            $this->visit->no_rkm_medis,
+            $this->bridgingPeriod['bridgingStartDate'] ?? null,
+            $this->bridgingPeriod['bridgingEndDate'] ?? null,
+        );
     }
 
     public function generatePrescriptionNumber(CpptCatalog $catalog): void

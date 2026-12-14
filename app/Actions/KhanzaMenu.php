@@ -21,6 +21,7 @@ class KhanzaMenu
             if ($user->can('view-khanza-cppt')) {
                 $menus['monitoring'] = config('simrs.additional_menus.monitoring');
                 $menus['kunjungan-pcare'] = config('simrs.additional_menus.kunjungan-pcare');
+                $menus['cek-kunjungan'] = config('simrs.additional_menus.cek-kunjungan');
             }
 
             return $menus;
