@@ -56,7 +56,7 @@
                     <p x-cloak x-show="error" role="alert" class="mb-4 rounded-xl bg-red-50 p-3 text-sm font-medium text-red-800" x-text="error"></p>
                     <form x-show="step === 1" x-on:submit.prevent="lookup" class="space-y-4">
                         <h2 class="text-xl font-bold" x-text="mode === 'online' ? 'Kunjungan Online' : 'Cek Kepesertaan BPJS'">Cek Kepesertaan BPJS</h2>
-                        <div class="grid w-full grid-cols-[6.5rem_minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[8rem_minmax(0,1fr)_auto] sm:gap-3">
+                        <div class="grid w-full grid-cols-1 items-end gap-3 sm:grid-cols-[8rem_minmax(0,1fr)_auto]">
                             <label class="grid gap-1.5 text-xs font-semibold sm:text-sm">Jenis
                                 <select class="h-11 min-w-0 rounded-xl border border-blue-200 bg-white px-2" x-model="identityType" x-on:change="number = ''">
                                     <option value="noka">No. Peserta</option>
@@ -67,7 +67,7 @@
                                 <input class="h-11 min-w-0 rounded-xl border border-blue-200 px-2 sm:px-3" type="text" inputmode="numeric" autocomplete="off"
                                     :maxlength="identityType === 'nik' ? 16 : 13" x-model="number" required>
                             </label>
-                            <button type="submit" class="h-11 rounded-xl bg-blue-700 px-2 text-xs font-semibold text-white enabled:cursor-pointer disabled:opacity-60 sm:px-5 sm:text-sm" :disabled="busy">
+                            <button type="submit" class="h-11 w-full rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white enabled:cursor-pointer disabled:opacity-60 sm:w-auto sm:px-5" :disabled="busy">
                                 Periksa Peserta
                             </button>
                         </div>
