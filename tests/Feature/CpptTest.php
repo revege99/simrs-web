@@ -343,6 +343,7 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
     $db->table('pemeriksaan_ralan')->where('no_rawat', $visit)->where('jam_rawat', '08:00:00')->update([
         'nip' => 'D01', 'tensi' => '120 / 80 mmHg', 'tinggi' => '167', 'suhu_tubuh' => '36,5',
         'kesadaran' => 'Somnolence', 'pemeriksaan' => 'Objek Pemeriksaan Uji', 'rtl' => 'Plan Pemeriksaan Uji',
+        'instruksi' => 'Instruksi terapi non obat terbaru',
     ]);
     foreach (['D4' => 4, 'D2' => 2, 'D1' => 1, 'D3' => 3] as $code => $priority) {
         $db->table('penyakit')->insert(['kd_penyakit' => $code, 'nm_penyakit' => 'Diagnosis prioritas '.$priority]);
@@ -475,6 +476,7 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         ->assertSee('value="120"', escape: false)->assertSee('value="80"', escape: false)
         ->assertSee('value="167"', escape: false)->assertSee('value="36,5"', escape: false)
         ->assertSee('Somnolence')->assertSee('Objek Pemeriksaan Uji')->assertSee('Plan Pemeriksaan Uji')
+        ->assertSee('value="Instruksi terapi non obat terbaru"', escape: false)
         ->assertSee('Berobat Jalan')->assertSee('Sanam (Sembuh)')
         ->assertSeeInOrder(['Diagnosis prioritas 1', 'Diagnosis prioritas 2', 'Diagnosis prioritas 3'])
         ->assertDontSee('Diagnosis prioritas 4')

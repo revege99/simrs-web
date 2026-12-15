@@ -1116,7 +1116,7 @@ new class extends Component
             ->first(['kd_poli_pcare', 'nm_poli_pcare']);
         $exam = $db->table('pemeriksaan_ralan')->where('no_rawat', $this->visitNumber)
             ->orderByDesc('tgl_perawatan')->orderByDesc('jam_rawat')
-            ->first(['keluhan', 'pemeriksaan', 'rtl', 'kesadaran', 'nip', 'tensi', 'tinggi', 'lingkar_perut',
+            ->first(['keluhan', 'pemeriksaan', 'rtl', 'instruksi', 'kesadaran', 'nip', 'tensi', 'tinggi', 'lingkar_perut',
                 'berat', 'respirasi', 'nadi', 'suhu_tubuh']);
         $medic = filled($exam->nip ?? null)
             ? $db->table('maping_dokter_pcare')->where('kd_dokter', $exam->nip)->first(['kd_dokter_pcare', 'nm_dokter_pcare'])
@@ -1141,7 +1141,7 @@ new class extends Component
                     'Compos Mentis' => '01', 'Somnolence' => '02', 'Sopor' => '03', 'Coma' => '04', default => '',
                 }, $awareness],
                 'Terapi Obat' => [null, $exam->rtl ?? ''],
-                'Terapi Non Obat' => [null, 'Tidak Ada'],
+                'Terapi Non Obat' => [null, trim((string) ($exam->instruksi ?? ''))],
                 'BMHP' => [null, 'Tidak Ada'],
                 'Alergi Makanan' => ['00', 'Tidak Ada'],
                 'Alergi Udara' => ['00', 'Tidak Ada'],

@@ -7,14 +7,14 @@
     <div class="visit-list-toolbar">
         <h2 id="outpatient-list-title" class="sr-only">{{ $online ? 'Daftar Pasien Kunjungan Online' : 'Daftar Pasien Rawat Jalan' }}</h2>
         @if ($canCallQueue)
-            <div class="flex flex-wrap items-center gap-2">
+            <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                 <flux:button type="button" size="xs" icon="speaker-wave" variant="primary" wire:click="prepareCall('direct')" class="enabled:cursor-pointer">Panggil</flux:button>
                 <flux:button type="button" size="xs" icon="forward" wire:click="prepareCall('next')" class="enabled:cursor-pointer">Panggil Next</flux:button>
                 <flux:button type="button" size="xs" icon="arrow-uturn-left" wire:click="prepareCall('skipped')" class="enabled:cursor-pointer">Panggil Skip</flux:button>
             </div>
         @endif
 
-        <x-visit-filters :options="$this->visitFilterOptions" :label="$online ? 'Filter kunjungan online' : 'Filter antrean rawat jalan'" />
+        <x-visit-filters :options="$this->visitFilterOptions" :label="$online ? 'Filter kunjungan online' : 'Filter antrean rawat jalan'" :mobile-layout="true" />
     </div>
     @if ($canCallQueue)
         <flux:error name="queueCall" class="px-3 pb-2" />

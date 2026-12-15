@@ -16,16 +16,17 @@
                     Menu
                 </flux:button>
 
-                <nav id="main-navigation" aria-label="Navigasi utama" :class="{ 'hidden': !menuOpen }" class="absolute inset-x-0 top-full hidden max-h-[calc(100dvh-4rem)] overflow-y-auto border-b border-workspace-line bg-white px-4 py-3 shadow-sm sm:px-8 xl:static xl:block xl:overflow-visible xl:border-0 xl:bg-transparent xl:p-0 xl:shadow-none dark:border-zinc-800 dark:bg-zinc-900">
-                    <div class="grid grid-cols-2 gap-1 xl:flex">
+                <nav id="main-navigation" aria-label="Navigasi utama" :class="{ 'hidden': !menuOpen }"
+                    class="absolute start-0 top-full hidden max-h-[calc(100dvh-4rem)] w-full max-w-[21rem] overflow-y-auto overscroll-contain rounded-ee-xl border-e border-b border-workspace-line bg-white p-3 shadow-lg xl:static xl:block xl:max-h-none xl:w-auto xl:max-w-none xl:overflow-visible xl:rounded-none xl:border-0 xl:bg-transparent xl:p-0 xl:shadow-none dark:border-zinc-800 dark:bg-zinc-900">
+                    <div class="flex flex-col gap-1 xl:flex-row">
                         @foreach ($modules as $slug => $module)
                             @php($routeName = $slug === 'dashboard' ? 'dashboard' : $slug.'.index')
                             @php($active = request()->routeIs($slug === 'dashboard' ? 'dashboard' : $slug.'.*'))
-                            <a href="{{ route($routeName) }}" @if ($active) aria-current="{{ request()->routeIs($routeName) ? 'page' : 'location' }}" @endif
-                                @class(['flex h-8 items-center gap-2 whitespace-nowrap rounded-md px-3 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600',
+                            <a href="{{ route($routeName) }}" x-on:click="menuOpen = false" @if ($active) aria-current="{{ request()->routeIs($routeName) ? 'page' : 'location' }}" @endif
+                                @class(['flex min-h-11 items-center gap-3 whitespace-nowrap rounded-lg px-3 text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-teal-600 xl:h-8 xl:min-h-0 xl:gap-2 xl:rounded-md xl:text-xs',
                                     'workspace-active font-semibold' => $active,
                                     'font-[550] text-workspace-heading hover:bg-workspace-stripe hover:text-teal-950 dark:text-zinc-200 dark:hover:bg-zinc-800' => ! $active])>
-                                <flux:icon :icon="$module['icon']" class="size-4" />
+                                <flux:icon :icon="$module['icon']" class="size-[18px] shrink-0 xl:size-4" aria-hidden="true" />
                                 {{ $module['label'] }}
                             </a>
                         @endforeach

@@ -10,15 +10,15 @@
 
     <div class="flex min-h-0 flex-1 flex-col gap-2 md:flex-row">
         <aside class="shrink-0 overflow-x-auto rounded-xl border border-workspace-line bg-teal-50/40 p-2 md:w-44 dark:border-zinc-800 dark:bg-zinc-900 print:hidden">
-            <nav aria-label="Menu CPPT" class="flex w-max min-w-full gap-1 md:w-full md:flex-col">
+            <nav aria-label="Menu CPPT" class="flex w-max min-w-full flex-nowrap items-center gap-1 whitespace-nowrap md:w-full md:flex-col md:items-stretch">
                 <flux:button type="button" size="sm" variant="ghost" icon="clock" wire:click="openPatientHistory"
-                    class="w-full justify-start! text-xs! enabled:cursor-pointer">Riwayat Kunjungan</flux:button>
+                    class="shrink-0 justify-start! whitespace-nowrap text-xs! enabled:cursor-pointer md:w-full">Riwayat Kunjungan</flux:button>
                 @foreach ($fields['sections'] as $key => [$label, $icon])
                     @continue($key === 'icare' && auth()->user()->khanza_doctor_code === null)
                     <a href="{{ route('rawat-jalan.cppt', ['section' => $key, 'visit' => $visitNumber]) }}"
                         @if ($section === $key) aria-current="page" @endif
                         @class([
-                            'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-xs font-[550] focus-visible:outline-2 focus-visible:outline-blue-500',
+                            'flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-2.5 py-2 text-xs font-[550] focus-visible:outline-2 focus-visible:outline-blue-500',
                             'bg-teal-50 font-semibold text-teal-900 ring-1 ring-inset ring-teal-200 dark:bg-teal-950 dark:text-teal-100 dark:ring-teal-800' => $section === $key,
                             'text-slate-700 hover:bg-slate-100 dark:text-zinc-300 dark:hover:bg-zinc-800' => $section !== $key,
                         ])>
@@ -28,7 +28,7 @@
                 @endforeach
                 <flux:dropdown position="bottom" align="start">
                     <flux:button type="button" size="sm" variant="ghost" icon="document-text" icon:trailing="chevron-down"
-                        class="w-full justify-start! text-xs! enabled:cursor-pointer">Surat-surat</flux:button>
+                        class="shrink-0 justify-start! whitespace-nowrap text-xs! enabled:cursor-pointer md:w-full">Surat-surat</flux:button>
                     <flux:menu>
                         <flux:menu.item icon="printer" :href="route('rawat-jalan.cppt', ['section' => 'bridging', 'visit' => $visitNumber]).'#cppt-referral-history'">Rujukan</flux:menu.item>
                     </flux:menu>
@@ -39,31 +39,31 @@
         <section aria-label="{{ $fields['sections'][$section][0] }}" class="visit-list-panel print:overflow-visible"
             @if ($section === 'resep' && config('simrs.dictation.enabled')) x-data="cpptDictation(@js($dictationConfig))" @endif>
             <header aria-label="Identitas kunjungan" class="compact-form shrink-0 border-b border-workspace-line bg-teal-50/50 px-3 py-2 dark:border-zinc-800 dark:bg-teal-950/25">
-                <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-compact-table font-[550] text-workspace-secondary dark:text-zinc-300">
+                <div class="grid grid-cols-2 gap-x-3 gap-y-2 text-compact-table font-[550] text-workspace-secondary sm:flex sm:flex-wrap sm:items-center dark:text-zinc-300">
                     @if ($section !== 'bridging')
-                        <div class="flex items-center gap-2">
+                        <div class="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
                             <label for="cppt-visit-number" class="whitespace-nowrap">No. Rawat</label>
-                            <flux:input id="cppt-visit-number" :value="$visitNumber" class="w-36!" readonly />
+                            <flux:input id="cppt-visit-number" :value="$visitNumber" class="w-full! min-w-0 sm:w-36!" readonly />
                         </div>
                     @endif
-                    <div class="flex items-center gap-2">
+                    <div class="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
                         <label for="cppt-medical-record" class="whitespace-nowrap">No. RM</label>
-                        <flux:input id="cppt-medical-record" :value="$visit->no_rkm_medis ?? ''" class="w-24!" readonly />
+                        <flux:input id="cppt-medical-record" :value="$visit->no_rkm_medis ?? ''" class="w-full! min-w-0 sm:w-24!" readonly />
                     </div>
-                    <div @class(['flex items-center gap-2', 'order-first' => $section === 'bridging'])>
+                    <div @class(['col-span-full flex min-w-0 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2', 'order-first' => $section === 'bridging'])>
                         <label for="cppt-patient-name" class="whitespace-nowrap">Nama Pasien</label>
-                        <flux:input id="cppt-patient-name" :value="$visit->nm_pasien ?? ''" class="w-44!" readonly />
+                        <flux:input id="cppt-patient-name" :value="$visit->nm_pasien ?? ''" class="w-full! min-w-0 sm:w-44!" readonly />
                     </div>
                     @if ($section === 'bridging')
-                        <div class="flex items-center gap-2">
+                        <div class="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
                             <label for="cppt-participant-number" class="whitespace-nowrap">No. Peserta</label>
-                            <flux:input id="cppt-participant-number" :value="$visit->no_peserta ?? ''" class="w-32!" readonly />
+                            <flux:input id="cppt-participant-number" :value="$visit->no_peserta ?? ''" class="w-full! min-w-0 sm:w-32!" readonly />
                         </div>
                     @elseif (! $isBridgePage)
-                    <div class="flex flex-wrap items-center gap-2">
-                        <label for="cppt-date">Tgl.</label>
-                        <flux:input id="cppt-date" type="date" wire:model.live.change="examDate" class="w-[8.25rem]!" />
-                        <flux:input aria-label="Jam pemeriksaan" type="time" step="1" wire:model="examTime" x-bind:readonly="$wire.clockRunning" class="w-28!" />
+                    <div class="col-span-full grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 sm:flex sm:flex-wrap sm:gap-2">
+                        <label for="cppt-date" class="col-span-full">Tgl. Pemeriksaan</label>
+                        <flux:input id="cppt-date" type="date" wire:model.live.change="examDate" class="w-full! min-w-0 sm:w-[8.25rem]!" />
+                        <flux:input aria-label="Jam pemeriksaan" type="time" step="1" wire:model="examTime" x-bind:readonly="$wire.clockRunning" class="w-full! min-w-0 sm:w-28!" />
                         <flux:checkbox aria-label="Jalankan jam pemeriksaan otomatis" title="Jalankan jam pemeriksaan otomatis" wire:model="clockRunning" class="mt-0!" />
                     </div>
                     @endif
@@ -195,7 +195,7 @@
                         @endif
 
                         @php($examLabel = 'flex shrink-0 items-center gap-1.5 text-compact-table font-[550] text-workspace-secondary dark:text-zinc-300')
-                        @php($noteRow = 'grid min-w-0 grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-2')
+                        @php($noteRow = 'grid min-w-0 items-start gap-1 sm:grid-cols-[5.5rem_minmax(0,1fr)] sm:gap-2')
                         @php($examPanel = 'min-w-0 space-y-1.5 rounded-xl border border-workspace-line bg-white p-2.5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900')
                         @php($noteIcons = ['keluhan' => 'chat-bubble-left', 'pemeriksaan' => 'clipboard-document-list', 'penilaian' => 'clipboard-document-check', 'rtl' => 'document-text', 'instruksi' => 'queue-list', 'evaluasi' => 'chart-bar'])
                         <div class="grid gap-2.5 xl:grid-cols-2">
@@ -219,49 +219,8 @@
                                         </div>
                                     </div>
                                 @endforeach
-
-                                <fieldset aria-labelledby="cppt-vitals-heading" class="grid min-w-0 grid-cols-1 gap-x-2 gap-y-1 rounded-lg bg-teal-50/55 px-2 py-1.5 dark:bg-teal-950/25 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.25fr)] [&_input[data-flux-control]]:h-6! [&_select[data-flux-control]]:h-6!">
-                                    <div id="cppt-vitals-heading" class="col-span-full flex items-center gap-1.5 text-compact-table font-semibold text-teal-900 dark:text-teal-100">
-                                        <flux:icon.heart aria-hidden="true" class="size-3.5" /> Tanda Vital
-                                    </div>
-                                    @foreach (array_diff_key($fields['vitals'], ['lingkar_perut' => true]) as $key => [$label, $limit])
-                                        <div class="flex min-w-0 items-center gap-1.5" wire:key="cppt-vital-{{ $key }}">
-                                            <label for="cppt-vital-{{ $key }}" class="{{ $examLabel }} whitespace-nowrap">
-                                                {{ match ($key) { 'berat' => 'Berat (kg)', 'tinggi' => 'TB (cm)', default => $label } }}
-                                            </label>
-                                            <flux:input id="cppt-vital-{{ $key }}" wire:model="vitals.{{ $key }}" :maxlength="$limit"
-                                                :inputmode="in_array($key, ['tensi', 'gcs'], true) ? null : 'decimal'" class="min-w-0 w-16!" />
-                                            <x-cppt-dictation-button :field="'cppt-vital-'.$key" :label="$label"
-                                                :kind="match ($key) { 'tensi' => 'ratio', 'gcs' => 'gcs', default => 'number' }" class="-ms-1" />
-                                        </div>
-                                    @endforeach
-                                    <div class="flex min-w-0 items-center gap-1.5">
-                                        <label for="cppt-consciousness" class="{{ $examLabel }}">Kesadaran</label>
-                                        <flux:select id="cppt-consciousness" wire:model="consciousness" class="min-w-0 w-32!">
-                                            <flux:select.option value="">Pilih</flux:select.option>
-                                            @foreach ($fields['consciousness'] as $level)
-                                                <flux:select.option :value="$level">{{ $level }}</flux:select.option>
-                                            @endforeach
-                                        </flux:select>
-                                        <x-cppt-dictation-button field="cppt-consciousness" label="Kesadaran" kind="choice" class="-ms-1" />
-                                    </div>
-                                </fieldset>
                             </div>
-                            <div class="{{ $examPanel }}">
-                                <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                                    <div class="flex items-center gap-1.5">
-                                        <label for="cppt-vital-lingkar-perut" class="{{ $examLabel }}">LP (cm)</label>
-                                        <flux:input id="cppt-vital-lingkar-perut" wire:model="vitals.lingkar_perut" :maxlength="$fields['vitals']['lingkar_perut'][1]" inputmode="decimal" class="w-16!" class:input="h-6!" />
-                                        <x-cppt-dictation-button field="cppt-vital-lingkar-perut" label="LP (cm)" kind="number" class="-ms-1" />
-                                    </div>
-                                    <div class="flex min-w-0 items-center gap-1.5">
-                                        <label for="cppt-allergy" class="{{ $examLabel }}">Alergi</label>
-                                        <div class="relative w-36 min-w-0">
-                                            <flux:input id="cppt-allergy" wire:model="allergy" maxlength="80" class:input="h-6! pe-8!" />
-                                            <x-cppt-dictation-button field="cppt-allergy" label="Alergi" class="absolute end-1 top-0" />
-                                        </div>
-                                    </div>
-                                </div>
+                            <div class="{{ $examPanel }} xl:col-start-2 xl:row-span-2 xl:row-start-1">
                                 @foreach (array_slice($fields['notes'], 2, null, true) as $key => $label)
                                     <div class="{{ $noteRow }}" wire:key="cppt-note-{{ $key }}">
                                         <label for="cppt-note-{{ $key }}" class="{{ $examLabel }} pt-1.5">
@@ -273,6 +232,48 @@
                                         </div>
                                     </div>
                                 @endforeach
+                            </div>
+                            <div class="{{ $examPanel }} xl:col-start-1 xl:row-start-2">
+                                <fieldset aria-labelledby="cppt-vitals-heading" class="grid min-w-0 grid-cols-1 gap-x-2 gap-y-1.5 rounded-lg bg-teal-50/55 px-2 py-1.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.25fr)] dark:bg-teal-950/25 [&_input[data-flux-control]]:sm:h-6! [&_select[data-flux-control]]:sm:h-6!">
+                                    <div id="cppt-vitals-heading" class="col-span-full flex items-center gap-1.5 text-compact-table font-semibold text-teal-900 dark:text-teal-100">
+                                        <flux:icon.heart aria-hidden="true" class="size-3.5" /> Tanda Vital
+                                    </div>
+                                    @foreach (array_diff_key($fields['vitals'], ['lingkar_perut' => true]) as $key => [$label, $limit])
+                                        <div class="grid min-w-0 grid-cols-[5.5rem_minmax(0,1fr)_auto] items-center gap-1.5 sm:flex" wire:key="cppt-vital-{{ $key }}">
+                                            <label for="cppt-vital-{{ $key }}" class="{{ $examLabel }} whitespace-nowrap">
+                                                {{ match ($key) { 'berat' => 'Berat (kg)', 'tinggi' => 'TB (cm)', default => $label } }}
+                                            </label>
+                                            <flux:input id="cppt-vital-{{ $key }}" wire:model="vitals.{{ $key }}" :maxlength="$limit"
+                                                :inputmode="in_array($key, ['tensi', 'gcs'], true) ? null : 'decimal'" class="w-full! min-w-0 sm:w-16!" />
+                                            <x-cppt-dictation-button :field="'cppt-vital-'.$key" :label="$label"
+                                                :kind="match ($key) { 'tensi' => 'ratio', 'gcs' => 'gcs', default => 'number' }" class="-ms-1" />
+                                        </div>
+                                    @endforeach
+                                    <div class="grid min-w-0 grid-cols-[5.5rem_minmax(0,1fr)_auto] items-center gap-1.5 sm:flex">
+                                        <label for="cppt-consciousness" class="{{ $examLabel }}">Kesadaran</label>
+                                        <flux:select id="cppt-consciousness" wire:model="consciousness" class="w-full! min-w-0 sm:w-32!">
+                                            <flux:select.option value="">Pilih</flux:select.option>
+                                            @foreach ($fields['consciousness'] as $level)
+                                                <flux:select.option :value="$level">{{ $level }}</flux:select.option>
+                                            @endforeach
+                                        </flux:select>
+                                        <x-cppt-dictation-button field="cppt-consciousness" label="Kesadaran" kind="choice" class="-ms-1" />
+                                    </div>
+                                    <div class="col-span-full flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                                        <div class="flex items-center gap-1.5">
+                                            <label for="cppt-vital-lingkar-perut" class="{{ $examLabel }}">LP (cm)</label>
+                                            <flux:input id="cppt-vital-lingkar-perut" wire:model="vitals.lingkar_perut" :maxlength="$fields['vitals']['lingkar_perut'][1]" inputmode="decimal" class="w-16!" class:input="h-6!" />
+                                            <x-cppt-dictation-button field="cppt-vital-lingkar-perut" label="LP (cm)" kind="number" class="-ms-1" />
+                                        </div>
+                                        <div class="flex min-w-0 items-center gap-1.5">
+                                            <label for="cppt-allergy" class="{{ $examLabel }}">Alergi</label>
+                                            <div class="relative w-36 min-w-0">
+                                                <flux:input id="cppt-allergy" wire:model="allergy" maxlength="80" class:input="h-6! pe-8!" />
+                                                <x-cppt-dictation-button field="cppt-allergy" label="Alergi" class="absolute end-1 top-0" />
+                                            </div>
+                                        </div>
+                                    </div>
+                                </fieldset>
                             </div>
                         </div>
 

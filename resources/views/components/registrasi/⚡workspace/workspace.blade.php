@@ -10,7 +10,7 @@
         @include('components.registrasi.registration-form')
         <section aria-label="Pasien terdaftar" class="visit-list-panel">
             <div class="visit-list-toolbar">
-                <x-visit-filters :options="$this->visitFilterOptions" label="Filter pasien terdaftar" />
+                <x-visit-filters :options="$this->visitFilterOptions" label="Filter pasien terdaftar" :mobile-layout="true" />
             </div>
 
             @php($visits = $this->visits)
