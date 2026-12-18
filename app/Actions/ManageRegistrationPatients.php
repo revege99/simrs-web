@@ -71,9 +71,6 @@ class ManageRegistrationPatients
 
     public function save(array $input, ?string $editing): string
     {
-        if ($editing !== null) {
-            $input['no_rkm_medis'] = $editing;
-        }
         $input = array_map(fn (mixed $value): mixed => is_string($value) ? trim($value) : $value, $input);
         $form = Validator::make($input, $this->rules(), [], [
             'no_rkm_medis' => 'No. Rekam Medis', 'nm_pasien' => 'nama pasien', 'no_ktp' => 'NIK',

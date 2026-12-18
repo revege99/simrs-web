@@ -25,6 +25,8 @@
             <livewire:menu.waktu-tunggu-pcare :monitoring="true" :visit-report="$menu === 'kunjungan-pcare'" />
         @elseif ($menu === 'pengaturan-kios')
             <livewire:menu.kiosk-settings />
+        @elseif ($menu === 'setup-rekam-medis')
+            <livewire:menu.medical-record-setup />
         @elseif ($menu === 'konfigurasi-satusehat')
             <livewire:menu.satu-sehat-settings />
         @elseif ($menu === 'log-bridging')

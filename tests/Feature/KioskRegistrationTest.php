@@ -352,6 +352,24 @@ test('a verified new patient gets a Khanza medical record and advances the exist
     Http::assertSentCount(4);
 });
 
+test('Khanza admins can update, delete and restore the medical record counter', function (): void {
+    $db = DB::connection('khanza');
+    $db->getSchemaBuilder()->create('set_no_rkm_medis', fn (Blueprint $table) => $table->string('no_rkm_medis', 15));
+    $db->table('set_no_rkm_medis')->insert(['no_rkm_medis' => '000042']);
+    $url = route('menu.show', 'setup-rekam-medis');
+    $this->actingAs(User::factory()->create())->get($url)->assertForbidden();
+    $this->actingAs(User::factory()->create(['khanza_admin' => true]))->get($url)->assertOk()->assertSee('Setup Rekam Medis');
+    $page = Livewire::test('menu.medical-record-setup')->assertSet('number', '000042')
+        ->set('number', 'invalid')->call('save')->assertHasErrors('number')
+        ->set('number', '000050')->call('save')->assertHasNoErrors()
+        ->call('confirmDeletion', '000050')->assertSet('numberToDelete', '000050');
+    $this->assertDatabaseHas('set_no_rkm_medis', ['no_rkm_medis' => '000050'], 'khanza');
+    $page->call('delete')->assertSet('originalNumber', null);
+    $this->assertDatabaseCount('set_no_rkm_medis', 0, 'khanza');
+    $page->set('number', '000051')->call('save')->assertHasNoErrors();
+    $this->assertDatabaseHas('set_no_rkm_medis', ['no_rkm_medis' => '000051'], 'khanza');
+});
+
 test('only Khanza admins can configure the medical record format and invalid digit groups are rejected', function (): void {
     $url = route('menu.show', 'pengaturan-kios');
     $this->get($url)->assertRedirect(route('login'));

@@ -94,7 +94,7 @@
                                         </flux:select>
                                     @else
                                         <flux:input :id="$id" :type="$type" wire:model="patientForm.{{ $key }}"
-                                            :readonly="$key === 'no_rkm_medis' && $editingPatientNumber !== null" />
+                                            :maxlength="$key === 'no_rkm_medis' ? 15 : null" />
                                     @endif
                                 </div>
                             @endforeach

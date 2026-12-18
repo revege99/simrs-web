@@ -42,6 +42,7 @@ return [
         'base-url-bridging' => ['label' => 'Base URL Bridging', 'icon' => 'link', 'permission' => null],
         'kredensial-bridging' => ['label' => 'Kredensial Bridging', 'icon' => 'key', 'permission' => null],
         'pengaturan-kios' => ['label' => 'Pengaturan Kios', 'icon' => 'cog-6-tooth', 'permission' => null],
+        'setup-rekam-medis' => ['label' => 'Setup Rekam Medis', 'icon' => 'identification', 'permission' => null],
         'konfigurasi-satusehat' => ['label' => 'Konfigurasi SATUSEHAT', 'icon' => 'cog-6-tooth', 'permission' => null],
         'log-bridging' => ['label' => 'Log Bridging', 'icon' => 'clipboard-document-list', 'permission' => null],
         'setting' => ['label' => 'Setting', 'icon' => 'cog-6-tooth', 'permission' => null],

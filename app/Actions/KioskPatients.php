@@ -9,6 +9,11 @@ use Illuminate\Validation\ValidationException;
 
 class KioskPatients
 {
+    private const RM_WITHOUT_CASCADE = [
+        'diagnosa_corona', 'pcare_kunjungan_umum', 'pcare_pendaftaran', 'pcare_rujuk_internal',
+        'pcare_rujuk_khusus', 'pcare_rujuk_subspesialis', 'sisrute_rujukan_keluar', 'tagihan_sadewa', 'temppanggilrm',
+    ];
+
     public function __construct(private KioskNumberFormat $format) {}
 
     public function suggestedNumber(): string
@@ -128,9 +133,14 @@ class KioskPatients
                 'kd_kel' => $this->region($db, 'kelurahan', 'kd_kel', 'nm_kel', $regions['village']),
             ];
             if ($editing !== null) {
+                if ($rm !== $editing) {
+                    $this->availableNumber($db, $rm, except: $editing);
+                    $this->updateMedicalRecordReferences($db, $editing, $rm);
+                    $values['no_rkm_medis'] = $rm;
+                }
                 $patients->where('no_rkm_medis', $editing)->update($values);
 
-                return $editing;
+                return $rm;
             }
 
             [$number, $settings] = $this->availableNumber($db, $rm);
@@ -141,7 +151,29 @@ class KioskPatients
         }, attempts: 3);
     }
 
-    private function availableNumber(Connection $db, string $rm): array
+    private function updateMedicalRecordReferences(Connection $db, string $previous, string $replacement): void
+    {
+        $sqlite = $db->getDriverName() === 'sqlite';
+        $schema = $db->getSchemaBuilder();
+        foreach ($schema->getTables($sqlite ? null : $db->getDatabaseName()) as $table) {
+            if (! in_array($table['name'], self::RM_WITHOUT_CASCADE, true)) {
+                continue;
+            }
+
+            $references = $db->table($table['name'])->where('no_rkm_medis', $previous);
+            if (! $sqlite && strcasecmp($table['engine'] ?? '', 'InnoDB') !== 0) {
+                if ($references->exists()) {
+                    $this->fail('No. RM masih tercatat di '.$table['name'].' dan belum dapat diubah dalam satu transaksi.');
+                }
+
+                continue;
+            }
+
+            $references->update(['no_rkm_medis' => $replacement]);
+        }
+    }
+
+    private function availableNumber(Connection $db, string $rm, ?string $except = null): array
     {
         $settings = $this->format->settings();
         $number = $this->format->number($rm);
@@ -149,7 +181,9 @@ class KioskPatients
             $this->fail('Format nomor rekam medis tidak sesuai. Gunakan nomor usulan terbaru.');
         }
         [$query, $numeric] = $this->numericPatients($db);
-        if ($query->whereRaw("$numeric = ?", [$number])->lockForUpdate()->first(['no_rkm_medis']) !== null) {
+        if ($query->whereRaw("$numeric = ?", [$number])
+            ->when($except !== null, fn ($query) => $query->where('no_rkm_medis', '<>', $except))
+            ->lockForUpdate()->first(['no_rkm_medis']) !== null) {
             $this->fail('Nomor rekam medis sudah dipakai. Minta nomor usulan terbaru.');
         }
 

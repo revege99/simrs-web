@@ -206,13 +206,32 @@ test('authorized staff can create a general patient in the picker and confirm de
     ], 'khanza');
 
     if ($profile === [] || isset($profile['khanza_doctor_code'])) {
+        $schema->create('rekam_medis_terkait', function (Blueprint $table): void {
+            $table->string('rm');
+            $table->foreign('rm')->references('no_rkm_medis')->on('pasien')->cascadeOnUpdate();
+        });
+        $schema->create('pcare_pendaftaran', fn (Blueprint $table) => $table->string('no_rkm_medis'));
+        $db->table('rekam_medis_terkait')->insert(['rm' => '00-00-08']);
+        $db->table('pcare_pendaftaran')->insert(['no_rkm_medis' => '00-00-08']);
+        addRegistrationPatient('000010', 'Pasien dengan nomor terpakai');
         $picker->assertSee('Edit pasien 00-00-08')
             ->call('beginPatientForm', '00-00-08')
             ->assertSet('patientForm.nm_pasien', 'Pasien Umum Uji')
             ->assertSee('SIBUNTUON')
             ->set('patientForm.nm_pasien', 'Nama Diperbarui')
+            ->set('patientForm.no_rkm_medis', '00-00-10')
+            ->call('savePatient')->assertDispatched('toast-show')->assertSet('patientFormOpen', true)
+            ->set('patientForm.no_rkm_medis', '00-00-09')
             ->call('savePatient')
-            ->assertSet('patientName', 'Nama Diperbarui');
+            ->assertSet('patientName', 'Nama Diperbarui')
+            ->assertSet('medicalRecordNumber', '00-00-09');
+        $this->assertDatabaseHas('rekam_medis_terkait', ['rm' => '00-00-09'], 'khanza');
+        $this->assertDatabaseHas('pcare_pendaftaran', ['no_rkm_medis' => '00-00-09'], 'khanza');
+        $this->assertDatabaseMissing('pasien', ['no_rkm_medis' => '00-00-08'], 'khanza');
+        $db->table('rekam_medis_terkait')->delete();
+        $db->table('pcare_pendaftaran')->delete();
+        $picker->call('beginPatientForm', '00-00-09')->set('patientForm.no_rkm_medis', '00-00-08')
+            ->call('savePatient')->assertSet('medicalRecordNumber', '00-00-08');
     } else {
         Livewire::test('registrasi.workspace')->call('openPatientSearch')->call('beginPatientForm', '00-00-08')->assertForbidden();
     }
