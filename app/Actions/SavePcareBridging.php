@@ -225,14 +225,21 @@ class SavePcareBridging
 
             $cancelReferral = $moving && $destinationTable === 'pcare_kunjungan_umum';
             $registration = $cancelReferral ? $db->table('pcare_pendaftaran')->where('no_rawat', $noRawat)->first(['kdPoli', 'nmPoli']) : null;
-            $feedback = $this->send('kunjungan', $payload, function () use ($db, $record, $destination, $values, $moving, $destinationTable, $registration): void {
-                if (! $moving) {
-                    $record->update($values);
+            $examinations = $db->table('pemeriksaan_ralan')->where('no_rawat', $noRawat);
+            $exam = (clone $examinations)->orderByDesc('tgl_perawatan')->orderByDesc('jam_rawat')
+                ->first(['tgl_perawatan', 'jam_rawat']);
+            $feedback = $this->send('kunjungan', $payload, function () use ($db, $record, $destination, $values, $moving, $destinationTable, $registration, $examinations, $exam, $payload): void {
+                $db->transaction(function () use ($db, $record, $destination, $values, $moving, $destinationTable, $registration, $examinations, $exam, $payload): void {
+                    if ($exam !== null) {
+                        $examinations->where((array) $exam)->update($this->examinationValues($payload));
+                    }
 
-                    return;
-                }
+                    if (! $moving) {
+                        $record->update($values);
 
-                $db->transaction(function () use ($db, $record, $destination, $values, $destinationTable, $registration): void {
+                        return;
+                    }
+
                     $source = (clone $record)->lockForUpdate()->first();
                     if ($source === null || $destination->lockForUpdate()->first(['no_rawat']) !== null) {
                         $this->fail('Riwayat kunjungan berubah saat pengiriman.');
@@ -263,6 +270,36 @@ class SavePcareBridging
         }
 
         return $result;
+    }
+
+    private function examinationValues(array $payload): array
+    {
+        $values = [
+            'keluhan' => $payload['keluhan'] ?? '',
+            'pemeriksaan' => $payload['anamnesa'],
+            'rtl' => $payload['terapiObat'],
+            'instruksi' => $payload['terapiNonObat'],
+            'tensi' => $payload['sistole'].'/'.$payload['diastole'],
+            'berat' => (string) $payload['beratBadan'],
+            'tinggi' => (string) $payload['tinggiBadan'],
+            'respirasi' => (string) $payload['respRate'],
+            'lingkar_perut' => (string) $payload['lingkarPerut'],
+            'nadi' => (string) $payload['heartRate'],
+            'suhu_tubuh' => $payload['suhu'],
+        ];
+
+        $consciousness = match ($payload['kdSadar']) {
+            '01' => 'Compos Mentis',
+            '02' => 'Somnolence',
+            '03' => 'Sopor',
+            '04' => 'Coma',
+            default => null,
+        };
+        if ($consciousness !== null) {
+            $values['kesadaran'] = $consciousness;
+        }
+
+        return $values;
     }
 
     private function referral(?string $type, array $context, array $form): array

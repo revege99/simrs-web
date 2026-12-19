@@ -20,6 +20,16 @@ beforeEach(function () {
     DB::connection('khanza')->table('reg_periksa')->insert([
         'no_rawat' => bridgingWriteContext()['identity']['no_rawat'], 'stts' => 'Belum',
     ]);
+    Schema::connection('khanza')->create('pemeriksaan_ralan', function (Blueprint $table): void {
+        $table->string('no_rawat');
+        $table->date('tgl_perawatan');
+        $table->time('jam_rawat');
+        $table->primary(['no_rawat', 'tgl_perawatan', 'jam_rawat']);
+        foreach (['nip', 'keluhan', 'pemeriksaan', 'rtl', 'instruksi', 'kesadaran', 'tensi', 'berat',
+            'tinggi', 'respirasi', 'lingkar_perut', 'nadi', 'suhu_tubuh'] as $column) {
+            $table->string($column)->nullable();
+        }
+    });
 
     foreach ([
         'pcare_url' => 'https://pcare.example.test/pcare-rest', 'consumer_id' => '1234',
@@ -102,15 +112,33 @@ test('editing existing PCare history sends a PUT and updates Khanza only after a
         'noKartu' => $context['card'], 'tglDaftar' => '2026-11-28', 'kdPoli' => '002', 'suhu' => '36,1',
     ];
     DB::connection('khanza')->table($table)->insert($historical);
+    $exam = [
+        'no_rawat' => $historical['no_rawat'], 'tgl_perawatan' => '2026-11-28',
+        'jam_rawat' => '09:30:00', 'suhu_tubuh' => '36.1', 'nip' => 'D01',
+    ];
+    $olderExam = array_replace($exam, ['jam_rawat' => '08:30:00']);
+    DB::connection('khanza')->table('pemeriksaan_ralan')->insert([$exam, $olderExam]);
     $edit = ['table' => $table, 'number' => $historical['noKunjungan'], 'date' => $historical['tglDaftar']];
-    $input = bridgingWriteInput();
+    $input = array_replace(bridgingWriteInput(), [
+        'anamnesa' => 'Objek diperbarui', 'terapi-obat' => 'Plan diperbarui',
+        'terapi-non-obat' => 'Instruksi diperbarui', 'sistole' => '120', 'diastole' => '80',
+        'bb' => '55.5', 'tb' => '165', 'respiratory-rate' => '20', 'heart-rate' => '72',
+    ]);
     unset($input['tglDaftar'], $input['kunjSakit'], $input['kdTkp']);
     $submit = fn () => app(SavePcareBridging::class)->submit($input, $context, true, $referral, -1, '', $edit);
 
     expect($submit)->toThrow(ValidationException::class, 'Perubahan ditolak. · suhu tidak valid');
     $this->assertDatabaseHas($table, $historical, 'khanza');
+    $this->assertDatabaseHas('pemeriksaan_ralan', $exam, 'khanza');
     expect($submit())->toBe('Perubahan kunjungan PCare tersimpan. Pesan BPJS: Perubahan diterima PCare.');
     $this->assertDatabaseHas($table, array_replace($historical, ['suhu' => '36.4']), 'khanza');
+    $this->assertDatabaseHas('pemeriksaan_ralan', array_replace($exam, [
+        'keluhan' => 'Keluhan uji', 'pemeriksaan' => 'Objek diperbarui', 'rtl' => 'Plan diperbarui',
+        'instruksi' => 'Instruksi diperbarui', 'kesadaran' => 'Compos Mentis', 'tensi' => '120/80',
+        'berat' => '55.5', 'tinggi' => '165', 'respirasi' => '20', 'lingkar_perut' => '60',
+        'nadi' => '72', 'suhu_tubuh' => '36.4',
+    ]), 'khanza');
+    $this->assertDatabaseHas('pemeriksaan_ralan', $olderExam, 'khanza');
     $this->assertDatabaseCount('pcare_pendaftaran', 0, 'khanza');
     Http::assertSentCount(2);
     Http::assertSent(function (Request $request) use ($url, $historical, $referral, $specialCode): bool {
