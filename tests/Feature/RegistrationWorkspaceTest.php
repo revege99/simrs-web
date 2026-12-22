@@ -331,18 +331,19 @@ test('verified staff can search and select patients while keeping edited registr
 test('patient pagination resets when the search changes', function () {
     $this->actingAs(User::factory()->create());
 
-    foreach (range(1, 11) as $index) {
+    foreach (range(1, 51) as $index) {
         addRegistrationPatient(sprintf('%06d', $index), sprintf('Pasien %02d', $index));
     }
 
     Livewire::test('registrasi.workspace')
         ->call('openPatientSearch')
-        ->assertDontSee('Pasien 11')
+        ->assertSee('Pasien 50')
+        ->assertDontSee('Pasien 51')
         ->call('nextPage', 'patientPage')
-        ->assertSee('Pasien 11')
+        ->assertSee('Pasien 51')
         ->set('patientSearch', 'Pasien 01')
         ->assertSee('Pasien 01')
-        ->assertDontSee('Pasien 11');
+        ->assertDontSee('Pasien 51');
 });
 
 test('the patient picker shows Khanza identity fields and fills the registration form', function () {

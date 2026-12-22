@@ -785,7 +785,7 @@ new class extends Component
                     ->orWhereRaw("nm_ibu LIKE ? ESCAPE '='", ['%'.$pattern.'%'])))
                 ->orderBy('nm_pasien')
                 ->orderBy('no_rkm_medis')
-                ->paginate(10, pageName: 'patientPage');
+                ->paginate(50, pageName: 'patientPage');
         } catch (QueryException) {
             $this->toastRegistrationError('Daftar pasien Khanza sementara tidak dapat dimuat.');
 
