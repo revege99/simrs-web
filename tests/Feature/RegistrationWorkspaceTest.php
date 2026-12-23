@@ -1,6 +1,8 @@
 <?php
 
+use App\Actions\ManageRegistrationPatients;
 use App\Models\User;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -214,7 +216,7 @@ test('authorized staff can create a general patient in the picker and confirm de
         $db->table('rekam_medis_terkait')->insert(['rm' => '00-00-08']);
         $db->table('pcare_pendaftaran')->insert(['no_rkm_medis' => '00-00-08']);
         addRegistrationPatient('000010', 'Pasien dengan nomor terpakai');
-        $picker->assertSee('Edit pasien 00-00-08')
+        $picker->assertSee('Aksi pasien 00-00-08')
             ->call('beginPatientForm', '00-00-08')
             ->assertSet('patientForm.nm_pasien', 'Pasien Umum Uji')
             ->assertSee('SIBUNTUON')
@@ -326,6 +328,50 @@ test('verified staff can search and select patients while keeping edited registr
         ->assertDispatched('registration-focus', target: 'registration-open-patient-search')
         ->assertSee('Dokter Tujuan')
         ->assertSet('medicalRecordNumber', '000001');
+});
+
+test('authorized staff can merge a duplicate patient without changing the retained identity', function () {
+    $this->actingAs(User::factory()->create(['khanza_admin' => true]));
+    addRegistrationPatient('000001', 'Pasien Duplikat');
+    addRegistrationPatient('000002', 'Pasien Utama');
+    Schema::connection('khanza')->create('rekam_medis_terkait', function (Blueprint $table): void {
+        $table->string('rm');
+        $table->foreign('rm')->references('no_rkm_medis')->on('pasien')->cascadeOnDelete();
+    });
+    DB::connection('khanza')->table('rekam_medis_terkait')->insert(['rm' => '000001']);
+
+    Livewire::test('registrasi.workspace')
+        ->call('openPatientSearch')
+        ->assertSee('Gabung data pasien')
+        ->call('beginPatientMerge', '000001')
+        ->set('patientMergeNumber', '000002')
+        ->call('previewPatientMerge')
+        ->assertSee('Ya, gabungkan RM')
+        ->call('mergePatients')
+        ->assertSet('patientSearch', '000002')
+        ->assertDispatched('toast-show');
+
+    $this->assertDatabaseMissing('pasien', ['no_rkm_medis' => '000001'], 'khanza');
+    $this->assertDatabaseHas('pasien', ['no_rkm_medis' => '000002', 'nm_pasien' => 'Pasien Utama'], 'khanza');
+    $this->assertDatabaseHas('rekam_medis_terkait', ['rm' => '000002'], 'khanza');
+});
+
+test('a conflicting patient reference rolls back the entire merge', function () {
+    addRegistrationPatient('000001', 'Pasien Duplikat');
+    addRegistrationPatient('000002', 'Pasien Utama');
+    $schema = Schema::connection('khanza');
+    $schema->create('catatan_pasien', fn (Blueprint $table) => $table->string('no_rkm_medis'));
+    $schema->create('personal_pasien', fn (Blueprint $table) => $table->string('no_rkm_medis')->primary());
+    $db = DB::connection('khanza');
+    $db->table('catatan_pasien')->insert(['no_rkm_medis' => '000001']);
+    $db->table('personal_pasien')->insert([['no_rkm_medis' => '000001'], ['no_rkm_medis' => '000002']]);
+
+    expect(fn () => app(ManageRegistrationPatients::class)->merge('000001', '000002'))
+        ->toThrow(QueryException::class);
+
+    $this->assertDatabaseHas('pasien', ['no_rkm_medis' => '000001'], 'khanza');
+    $this->assertDatabaseHas('catatan_pasien', ['no_rkm_medis' => '000001'], 'khanza');
+    $this->assertDatabaseMissing('catatan_pasien', ['no_rkm_medis' => '000002'], 'khanza');
 });
 
 test('patient pagination resets when the search changes', function () {

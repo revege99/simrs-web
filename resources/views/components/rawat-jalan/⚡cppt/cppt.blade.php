@@ -118,7 +118,7 @@
                         <flux:table class="compact-table striped-table table-auto! [&_[data-flux-column]]:py-1 [&_[data-flux-cell]]:h-7 [&_[data-flux-cell]]:py-0.5">
                             <flux:table.columns>
                                 <flux:table.column class="w-8 print:hidden"><span class="sr-only">Pilih</span></flux:table.column>
-                                @foreach ($diagnoses ? ['Prioritas', 'Kode', 'Diagnosa', 'Status'] : ['No. Resep', 'Tanggal', 'Jam', 'Kode', 'Obat', 'Qty', 'Aturan Pakai'] as $heading)
+                                @foreach ($diagnoses ? ['Prioritas', 'Kode', 'Diagnosa', 'Status', 'Nonspesialis'] : ['No. Resep', 'Tanggal', 'Jam', 'Kode', 'Obat', 'Qty', 'Aturan Pakai'] as $heading)
                                     <flux:table.column>{{ $heading }}</flux:table.column>
                                 @endforeach
                             </flux:table.columns>
@@ -138,7 +138,7 @@
                                                 aria-label="{{ $diagnoses ? 'Pilih diagnosa '.$key : 'Pilih obat '.($record->nama_brng ?? $record->kode_brng ?? '—').' dari resep '.$record->no_resep }}"
                                                 @disabled(! $selectable) class="size-4 cursor-pointer align-middle accent-slate-800 disabled:cursor-default">
                                         </flux:table.cell>
-                                        @foreach ($diagnoses ? [$record->prioritas, $record->kd_penyakit, $record->nm_penyakit, $record->status_penyakit] : [$record->no_resep, $record->tgl_peresepan, $record->jam_peresepan, $record->kode_brng, $record->nama_brng, $record->jml, $record->aturan_pakai] as $value)
+                                        @foreach ($diagnoses ? [$record->prioritas, $record->kd_penyakit, $record->nm_penyakit, $record->status_penyakit, $record->nonSpesialis] : [$record->no_resep, $record->tgl_peresepan, $record->jam_peresepan, $record->kode_brng, $record->nama_brng, $record->jml, $record->aturan_pakai] as $value)
                                             <flux:table.cell>
                                                 {{ $value ?? '—' }}
                                                 @if ($loop->first && $validated)
@@ -149,7 +149,7 @@
                                     </flux:table.row>
                                 @empty
                                     <flux:table.row>
-                                        <flux:table.cell :colspan="$diagnoses ? 5 : 8">Belum ada data untuk kunjungan ini.</flux:table.cell>
+                                        <flux:table.cell :colspan="$diagnoses ? 6 : 8">Belum ada data untuk kunjungan ini.</flux:table.cell>
                                     </flux:table.row>
                                 @endforelse
                             </flux:table.rows>
@@ -354,12 +354,11 @@
                                 x-on:cppt-catalog-reset.window="$el.value = ''" />
                             @if ($section === 'resep')
                                 <x-cppt-dictation-button field="cppt-catalog-search-input" label="Pencarian obat" kind="search" />
+                                <flux:button type="button" size="xs" icon="check"
+                                    aria-label="Pindahkan obat terpilih ke atas" title="Pindahkan obat terpilih ke atas"
+                                    class="text-teal-700 dark:text-teal-400 enabled:cursor-pointer"
+                                    x-on:click="$dispatch('cppt-promote-catalog')" />
                             @endif
-                            <flux:button type="button" size="xs" icon="check"
-                                :aria-label="$section === 'diagnosa' ? 'Pindahkan diagnosa terpilih ke atas' : 'Pindahkan obat terpilih ke atas'"
-                                :title="$section === 'diagnosa' ? 'Pindahkan diagnosa terpilih ke atas' : 'Pindahkan obat terpilih ke atas'"
-                                class="text-teal-700 dark:text-teal-400 enabled:cursor-pointer"
-                                x-on:click="$dispatch('cppt-promote-catalog')" />
                         </div>
                     @endif
                     <div class="flex flex-wrap gap-2">

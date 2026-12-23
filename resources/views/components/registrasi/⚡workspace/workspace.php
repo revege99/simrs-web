@@ -71,6 +71,14 @@ new class extends Component
     public ?string $editingPatientNumber = null;
 
     #[Locked]
+    public array $patientMergeSource = [];
+
+    #[Locked]
+    public array $patientMergeTarget = [];
+
+    public string $patientMergeNumber = '';
+
+    #[Locked]
     public array $patientsPendingDelete = [];
 
     #[Locked]
@@ -496,6 +504,7 @@ new class extends Component
     public function openPatientSearch(): void
     {
         $this->reset(['patientSearch', 'patientFormOpen', 'editingPatientNumber', 'patientForm', 'checkedPatients', 'patientsPendingDelete']);
+        $this->cancelPatientMerge();
         $this->resetValidation('medicalRecordNumber');
         $this->resetPage('patientPage');
         $this->patientSearchOpen = true;
@@ -510,6 +519,7 @@ new class extends Component
         }
         $this->patientSearchOpen = false;
         $this->reset(['patientFormOpen', 'editingPatientNumber', 'patientForm', 'checkedPatients', 'patientsPendingDelete']);
+        $this->cancelPatientMerge();
         $this->modal('registration-patient-search')->close();
         $this->resetValidation('medicalRecordNumber');
         $this->dispatch('registration-focus', target: 'registration-open-patient-search');
@@ -733,6 +743,79 @@ new class extends Component
             return;
         }
         $this->patientsPendingDelete = $selection->validated()['records'];
+    }
+
+    public function beginPatientMerge(string $number): void
+    {
+        Gate::authorize('merge-khanza-patients');
+        abort_unless($this->patientSearchOpen && ! $this->patientFormOpen && $this->patientsPendingDelete === [], 404);
+        $this->cancelPatientMerge();
+        $this->patientMergeSource = $this->patientMergeIdentity($number);
+    }
+
+    public function previewPatientMerge(): void
+    {
+        Gate::authorize('merge-khanza-patients');
+        abort_unless($this->patientSearchOpen && $this->patientMergeSource !== [], 404);
+        $this->reset('patientMergeTarget');
+        $number = trim($this->patientMergeNumber);
+        if ($number === '' || mb_strlen($number) > 15 || $number === $this->patientMergeSource['no_rkm_medis']) {
+            $this->toastRegistrationError('Masukkan nomor RM tujuan yang berbeda.');
+
+            return;
+        }
+        $this->patientMergeTarget = $this->patientMergeIdentity($number);
+    }
+
+    private function patientMergeIdentity(string $number): array
+    {
+        try {
+            $patient = DB::connection('khanza')->table('pasien')->where('no_rkm_medis', $number)
+                ->first(['no_rkm_medis', 'nm_pasien', 'tgl_lahir', 'no_ktp']);
+        } catch (QueryException) {
+            $this->toastRegistrationError('Data pasien belum dapat dibaca dari Khanza.');
+
+            return [];
+        }
+        if ($patient === null) {
+            $this->toastRegistrationError('Nomor RM tidak ditemukan.');
+        }
+
+        return (array) $patient;
+    }
+
+    public function cancelPatientMerge(): void
+    {
+        $this->reset(['patientMergeSource', 'patientMergeTarget', 'patientMergeNumber']);
+    }
+
+    public function mergePatients(ManageRegistrationPatients $writer): void
+    {
+        Gate::authorize('merge-khanza-patients');
+        abort_unless($this->patientSearchOpen && $this->patientMergeSource !== [] && $this->patientMergeTarget !== [], 404);
+        $source = $this->patientMergeSource['no_rkm_medis'];
+        $target = $this->patientMergeTarget['no_rkm_medis'];
+        try {
+            $writer->merge($source, $target);
+        } catch (ValidationException $exception) {
+            $this->toastRegistrationError($exception->validator->errors()->first());
+
+            return;
+        } catch (QueryException) {
+            $this->toastRegistrationError('Gabung RM dibatalkan. Periksa data yang bentrok atau relasi pasien di Khanza.');
+
+            return;
+        }
+
+        $this->cancelPatientMerge();
+        $this->reset('checkedPatients');
+        $this->patientSearch = $target;
+        $this->resetPage('patientPage');
+        unset($this->patients, $this->visits);
+        if ($this->medicalRecordNumber === $source) {
+            $this->loadPatientIntoRegistration($target, close: false);
+        }
+        Flux::toast(heading: 'Rekam medis digabung', text: 'Riwayat RM '.$source.' dipindahkan ke RM '.$target.'.', variant: 'success');
     }
 
     public function cancelPatientDeletion(): void

@@ -59,9 +59,6 @@ class CpptCatalog
 
         return Cache::remember('cppt-catalog:v1:'.$source.':'.$type, now()->addHours(12), function () use ($khanza, $type): array {
             return match ($type) {
-                'diagnoses' => $khanza->table('penyakit')->orderBy('kd_penyakit')
-                    ->get(['kd_penyakit as code', 'nm_penyakit as name'])
-                    ->map(fn (object $item) => ['code' => (string) $item->code, 'name' => (string) $item->name])->all(),
                 'medicines' => $khanza->table('databarang')->where('status', '1')->orderBy('nama_brng')->orderBy('kode_brng')
                     ->get(['kode_brng as code', 'nama_brng as name', 'kode_sat as unit'])
                     ->map(fn (object $item) => ['code' => (string) $item->code, 'name' => (string) $item->name, 'unit' => (string) $item->unit])->all(),

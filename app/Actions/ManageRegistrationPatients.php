@@ -121,6 +121,81 @@ class ManageRegistrationPatients
         return $rules;
     }
 
+    public function merge(string $source, string $target): void
+    {
+        $db = DB::connection('khanza');
+        $db->transaction(function () use ($db, $source, $target): void {
+            $patients = $db->table('pasien')->whereIn('no_rkm_medis', [$source, $target])
+                ->orderBy('no_rkm_medis')->lockForUpdate()->get(['no_rkm_medis', 'no_ktp'])->keyBy('no_rkm_medis');
+            if ($patients->count() !== 2 || ! isset($patients[$source], $patients[$target])) {
+                throw ValidationException::withMessages(['patient' => 'Pilih dua nomor RM berbeda yang masih terdaftar di Khanza.']);
+            }
+            $sourceNik = trim((string) $patients[$source]->no_ktp);
+            $targetNik = trim((string) $patients[$target]->no_ktp);
+            if (preg_match('/^[0-9]{16}$/D', $sourceNik) && preg_match('/^[0-9]{16}$/D', $targetNik)
+                && $sourceNik !== $targetNik) {
+                throw ValidationException::withMessages(['patient' => 'NIK kedua pasien berbeda. Periksa identitas sebelum menggabungkan RM.']);
+            }
+
+            $schema = $db->getSchemaBuilder();
+            $known = ['reg_periksa', 'bayar_piutang', 'booking_periksa_diterima', 'booking_registrasi',
+                'bridging_dukcapil', 'catatan_pasien', 'diagnosa_corona', 'pasien_bayi', 'pasien_corona',
+                'pasien_mati', 'pasien_polri', 'pasien_tni', 'pcare_peserta_kegiatan_kelompok',
+                'peminjaman_berkas', 'pengaduan', 'penjualan', 'personal_pasien', 'piutang', 'piutang_pasien',
+                'referensi_mobilejkn_bpjs_batal', 'retensi_pasien', 'returjual', 'riwayat_imunisasi',
+                'riwayat_persalinan_pasien', 'returpiutang', 'rujukanranap_dokter_rs', 'sidikjaripasien',
+                'skdp_bpjs', 'skrining_rawat_jalan', 'tagihan_bpd_jateng', 'tagihan_mandiri',
+                'pcare_pendaftaran', 'pcare_kunjungan_umum', 'pcare_rujuk_subspesialis', 'pcare_rujuk_khusus'];
+            $isSqlite = $db->getDriverName() === 'sqlite';
+            $tables = collect($schema->getTables($isSqlite ? null : $db->getDatabaseName()))->keyBy('name');
+            if (! $isSqlite && strcasecmp($tables['pasien']['engine'] ?? '', 'InnoDB') !== 0) {
+                throw ValidationException::withMessages(['patient' => 'Tabel pasien tidak mendukung transaksi. Hubungi administrator.']);
+            }
+            $references = [];
+            foreach ($tables->only($known) as $name => $table) {
+                if ($schema->hasColumn($name, 'no_rkm_medis')) {
+                    $references[$name]['no_rkm_medis'] = true;
+                }
+            }
+            if ($isSqlite) {
+                foreach ($tables->keys() as $name) {
+                    foreach ($schema->getForeignKeys($name) as $foreign) {
+                        $index = array_search('no_rkm_medis', $foreign['foreign_columns'], true);
+                        if ($foreign['foreign_table'] === 'pasien' && $index !== false) {
+                            $references[$name][$foreign['columns'][$index]] = true;
+                        }
+                    }
+                }
+            } else {
+                $foreignKeys = $db->table('information_schema.KEY_COLUMN_USAGE')
+                    ->where('REFERENCED_TABLE_SCHEMA', $db->getDatabaseName())->where('REFERENCED_TABLE_NAME', 'pasien')
+                    ->where('REFERENCED_COLUMN_NAME', 'no_rkm_medis')
+                    ->get(['TABLE_SCHEMA as related_schema', 'TABLE_NAME as related_table', 'COLUMN_NAME as related_column']);
+                foreach ($foreignKeys as $foreign) {
+                    if ($foreign->related_schema !== $db->getDatabaseName()) {
+                        throw ValidationException::withMessages(['patient' => 'Ada referensi RM lintas database. Gabung RM perlu ditangani administrator.']);
+                    }
+                    $references[$foreign->related_table][$foreign->related_column] = true;
+                }
+            }
+
+            foreach ($references as $table => $columns) {
+                foreach (array_keys($columns) as $column) {
+                    $related = $db->table($table)->where($column, $source);
+                    if (! $isSqlite && strcasecmp($tables[$table]['engine'] ?? '', 'InnoDB') !== 0) {
+                        if ($related->exists()) {
+                            throw ValidationException::withMessages(['patient' => 'Ada data RM pada tabel yang tidak mendukung transaksi. Hubungi administrator.']);
+                        }
+
+                        continue;
+                    }
+                    $related->update([$column => $target]);
+                }
+            }
+            $db->table('pasien')->where('no_rkm_medis', $source)->delete();
+        }, attempts: 3);
+    }
+
     /** @param list<string> $records */
     public function delete(array $records): void
     {

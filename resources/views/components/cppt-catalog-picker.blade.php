@@ -53,7 +53,13 @@
         stock: @js($stock),
         items: [],
         selected: [],
+        @if ($type === 'medicines')
         promoted: [],
+        @else
+        get promoted() {
+            return this.selected;
+        },
+        @endif
         @if ($type === 'diagnoses')
         isSelected(code) {
             return this.selected.some(item => item.code === code);
@@ -61,31 +67,65 @@
         @endif
         search: '',
         limit: 40,
-        loading: true,
+        loading: {{ $type === 'medicines' ? 'true' : 'false' }},
         failed: false,
+        @if ($type === 'diagnoses')
+        searchTimer: null,
+        searchRequest: 0,
+        @endif
+        searchCatalog(value) {
+            this.search = value;
+            this.limit = 40;
+            @if ($type === 'diagnoses')
+            clearTimeout(this.searchTimer);
+            this.searchRequest++;
+            this.items = [];
+            this.failed = false;
+            this.loading = this.search.trim() !== '';
+            if (this.loading) this.searchTimer = setTimeout(() => this.load(), 1500);
+            @endif
+        },
         async load() {
+            const url = new URL(this.endpoint);
+            @if ($type === 'diagnoses')
+            const query = this.search.trim();
+            if (!query) return;
+            const request = ++this.searchRequest;
+            url.searchParams.set('q', query);
+            @endif
             this.loading = true;
             this.failed = false;
             try {
-                const response = await fetch(this.endpoint, { headers: { Accept: 'application/json' } });
+                const response = await fetch(url, { headers: { Accept: 'application/json' } });
                 if (!response.ok) throw new Error('Catalogue unavailable');
                 const catalogue = await response.json();
+                @if ($type === 'diagnoses')
+                if (request !== this.searchRequest) return;
+                this.items = Object.freeze([...new Map(catalogue.items.map(item => [item.code, item])).values()]);
+                @else
                 this.items = Object.freeze(catalogue.items.map(item => ({
                     ...item,
                     searchText: (item.code + ' ' + item.name).toLocaleLowerCase('id-ID'),
                 })));
+                @endif
             } catch {
-                this.failed = true;
+                this.failed = {{ $type === 'diagnoses' ? 'request === this.searchRequest || this.failed' : 'true' }};
             } finally {
+                @if ($type === 'diagnoses')
+                if (request === this.searchRequest) this.loading = false;
+                @else
                 this.loading = false;
+                @endif
             }
         },
         get matches() {
+            @if ($type === 'medicines')
             const words = this.search.trim().toLocaleLowerCase('id-ID').split(/\s+/).filter(Boolean);
+            @endif
             const pinnedCodes = new Set(this.promoted.map(item => item.code));
             const matches = [];
             for (const item of this.items) {
-                if (pinnedCodes.has(item.code) || !words.every(word => item.searchText.includes(word))) continue;
+                if (pinnedCodes.has(item.code)@if ($type === 'medicines') || !words.every(word => item.searchText.includes(word))@endif) continue;
                 matches.push(item);
                 if (matches.length > this.limit) break;
             }
@@ -102,9 +142,10 @@
         },
         resetPicker() {
             this.selected = [];
+            @if ($type === 'medicines')
             this.promoted = [];
-            this.search = '';
-            this.limit = 40;
+            @endif
+            this.searchCatalog('');
         },
         select(item, quantity) {
             const index = this.selected.findIndex(selected => selected.code === item.code);
@@ -136,23 +177,28 @@
             return Object.hasOwn(this.stock.items, code) ? this.stock.items[code] : 0;
         }
     }"
-    x-init="load()"
+    @if ($type === 'medicines') x-init="load()" @endif
     x-on:submit.prevent="$wire.saveCatalog(selected.map(item => ({
-        code: item.code, quantity: item.quantity, directions: item.directions ?? ''
+        code: item.code,
+        @if ($type === 'diagnoses')
+        nonSpesialis: item.nonSpesialis ?? null
+        @else
+        quantity: item.quantity, directions: item.directions ?? ''
+        @endif
     })))"
     x-on:cppt-catalog-saved.window="resetPicker()"
     x-on:cppt-catalog-reset.window="resetPicker()"
-    x-on:cppt-promote-catalog.window="promoted = selected.map(({ quantity, directions, ...item }) => item)"
-    x-on:cppt-search-catalog.window="search = $event.detail; limit = 40"
+    @if ($type === 'medicines') x-on:cppt-promote-catalog.window="promoted = selected.map(({ quantity, directions, ...item }) => item)" @endif
+    x-on:cppt-search-catalog.window="searchCatalog($event.detail)"
     class="space-y-3"
 >
-    <p x-show="loading" role="status" class="text-xs text-slate-600 dark:text-zinc-300">Memuat katalog…</p>
+    <p x-show="loading" role="status" class="text-xs text-slate-600 dark:text-zinc-300">{{ $type === 'diagnoses' ? 'Mencari diagnosa di PCare…' : 'Memuat katalog…' }}</p>
     <div x-show="failed" class="flex items-center gap-2">
-        <p role="alert" class="text-xs text-rose-700 dark:text-rose-300">Katalog sementara tidak dapat dimuat.</p>
+        <p role="alert" class="text-xs text-rose-700 dark:text-rose-300">{{ $type === 'diagnoses' ? 'Referensi diagnosa PCare sementara tidak tersedia.' : 'Katalog sementara tidak dapat dimuat.' }}</p>
         <flux:button type="button" size="xs" x-on:click="load()">Muat ulang</flux:button>
     </div>
 
-    <div x-show="!loading && !failed" class="space-y-2">
+    <div x-show="{{ $type === 'diagnoses' ? 'selected.length > 0 || (!loading && !failed)' : '!loading && !failed' }}" class="space-y-2">
         <flux:table class="compact-table table-auto! [&_[data-flux-column]]:py-1 [&_[data-flux-cell]]:h-7 [&_[data-flux-cell]]:py-0.5">
             <flux:table.columns>
                 <flux:table.column>{{ $type === 'diagnoses' ? 'Pilih' : 'Qty' }}</flux:table.column>
@@ -164,6 +210,8 @@
                 @if ($type === 'medicines')
                     <flux:table.column>Satuan</flux:table.column>
                     <flux:table.column>Stok</flux:table.column>
+                @else
+                    <flux:table.column class="w-28">Nonspesialis</flux:table.column>
                 @endif
             </flux:table.columns>
             <flux:table.rows>
@@ -204,7 +252,7 @@
                                 <input type="checkbox" x-bind:aria-label="'Pilih ' + item.name"
                                     x-bind:checked="isSelected(item.code)"
                                     x-on:change="select(item, $event.target.checked ? 1 : 0)"
-                                    class="size-4 accent-blue-600"
+                                    class="size-4 cursor-pointer accent-blue-600"
                                 />
                             </flux:table.cell>
                         @endif
@@ -213,13 +261,16 @@
                         @if ($type === 'medicines')
                             <flux:table.cell><span x-text="item.unit"></span></flux:table.cell>
                             <flux:table.cell><span x-text="available(item.code)"></span></flux:table.cell>
+                        @else
+                            <flux:table.cell><span x-text="item.nonSpesialis == null ? '—' : String(item.nonSpesialis)"></span></flux:table.cell>
                         @endif
                     </flux:table.row>
                 </template>
             </flux:table.rows>
         </flux:table>
 
-        <p x-show="rows.length === 0" role="status" class="text-xs text-slate-600 dark:text-zinc-300">Tidak ada hasil yang cocok.</p>
+        <p x-show="rows.length === 0" role="status" class="text-xs text-slate-600 dark:text-zinc-300"
+            @if ($type === 'diagnoses') x-text="search.trim() ? 'Tidak ada hasil yang cocok.' : 'Ketik kode atau nama diagnosa untuk mencari di PCare.'" @endif> {{ $type === 'medicines' ? 'Tidak ada hasil yang cocok.' : '' }}</p>
         <flux:button type="button" size="xs" x-show="matches.length > limit" x-on:click="limit += 40">Tampilkan lebih banyak</flux:button>
     </div>
     @if ($type === 'medicines')

@@ -5,6 +5,8 @@
     @php($canManageVisits = auth()->user()->can('manage-khanza-registration'))
     @php($canCreateDeletePatients = auth()->user()->can('create-delete-khanza-patients'))
     @php($canEditPatients = auth()->user()->can('edit-khanza-patients'))
+    @php($canMergePatients = $patientSearchOpen && auth()->user()->can('merge-khanza-patients'))
+    @php($canManagePatientRow = $canEditPatients || $canMergePatients)
     @php($canOpenVisit = $canManageVisits || auth()->user()->khanza_doctor_code !== null)
     <div class="mx-[13px] flex min-h-0 flex-1 flex-col gap-2 sm:mx-[21px]">
         @include('components.registrasi.registration-form')
@@ -112,7 +114,7 @@
         aria-labelledby="registration-patient-search-title"
         class="h-[40rem] max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[72rem]! overflow-hidden! p-4 sm:p-5">
         @if ($patientSearchOpen)
-            <div class="flex h-full min-h-0 flex-col">
+            <div class="relative flex h-full min-h-0 flex-col">
             <div class="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
                 <h2 id="registration-patient-search-title" class="text-section-title font-semibold text-workspace-heading">
                     {{ $patientFormOpen ? ($editingPatientNumber === null ? 'Input RM Baru' : 'Edit Data Pasien') : 'Cari pasien' }}
@@ -127,14 +129,49 @@
             </div>
             @if ($patientFormOpen)
                 @include('components.registrasi.patient-master-form')
+            @elseif ($patientMergeSource !== [])
+                <section aria-labelledby="registration-merge-patients-title"
+                    class="absolute inset-x-0 top-1/2 z-30 mx-auto max-h-[85%] w-full max-w-lg -translate-y-1/2 space-y-3 overflow-y-auto overscroll-contain rounded-lg border border-workspace-line bg-white p-3 text-xs shadow-xl sm:p-4 dark:bg-zinc-900"
+                    wire:key="registration-merge-patients">
+                    <flux:heading id="registration-merge-patients-title">Gabung Data Pasien</flux:heading>
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        @foreach (['RM sumber' => $patientMergeSource, 'RM tujuan' => $patientMergeTarget] as $label => $identity)
+                            <div class="rounded-lg border border-workspace-line bg-workspace-stripe p-3">
+                                <p class="font-semibold">{{ $label }}</p>
+                                @if ($identity !== [])
+                                    <p class="mt-1">{{ $identity['no_rkm_medis'] }} · {{ $identity['nm_pasien'] }}</p>
+                                    <p>Tgl. lahir {{ $identity['tgl_lahir'] ?: '—' }} · NIK {{ $identity['no_ktp'] ?: '—' }}</p>
+                                @else
+                                    <p class="mt-1">Cari nomor RM tujuan untuk memeriksa identitas.</p>
+                                @endif
+                            </div>
+                        @endforeach
+                    </div>
+                    @if ($patientMergeTarget === [])
+                        <form wire:submit="previewPatientMerge" class="flex flex-wrap items-end gap-2">
+                            <flux:input wire:model="patientMergeNumber" label="No. RM tujuan" maxlength="15" class="w-52" />
+                            <flux:button type="submit" icon="magnifying-glass" size="sm" class="enabled:cursor-pointer">Periksa RM</flux:button>
+                        </form>
+                    @else
+                        <p>Pastikan kedua RM milik pasien yang sama. Riwayat akan dipindahkan ke RM tujuan dan RM sumber akan dihapus.</p>
+                    @endif
+                    <div class="flex justify-end gap-2">
+                        <flux:button type="button" size="sm" wire:click="cancelPatientMerge" class="enabled:cursor-pointer">Batal</flux:button>
+                        @if ($patientMergeTarget !== [])
+                            <flux:button type="button" size="sm" variant="danger" icon="arrows-pointing-in" wire:click="mergePatients"
+                                wire:loading.attr="disabled" wire:target="mergePatients" class="enabled:cursor-pointer">Ya, gabungkan RM</flux:button>
+                        @endif
+                    </div>
+                </section>
             @elseif ($patientsPendingDelete !== [])
                 <x-action-confirmation wire:key="registration-delete-patients"
                     heading-id="registration-delete-patients-title" heading="Konfirmasi hapus pasien"
                     confirm-label="Ya, hapus" confirm-action="deletePatients" cancel-action="cancelPatientDeletion" :danger="true">
                     Apakah Anda yakin ingin menghapus <strong>{{ count($patientsPendingDelete) }} data pasien</strong> yang dipilih?
                 </x-action-confirmation>
-            @else
-            <div wire:key="registration-search-step" class="flex min-h-0 flex-1 flex-col gap-3">
+            @endif
+            @if (! $patientFormOpen && $patientsPendingDelete === [])
+            <div wire:key="registration-search-step" @if ($patientMergeSource !== []) inert @endif class="flex min-h-0 flex-1 flex-col gap-3">
                 <div class="compact-form flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-workspace-line bg-workspace-stripe px-3 py-2 dark:border-zinc-700 dark:bg-zinc-800">
                     <flux:input id="registration-patient-search" type="search" aria-label="Cari pasien" placeholder="No. RM, nama, No. Kartu, NIK, atau nama ibu"
                         wire:model.live.debounce.300ms="patientSearch" maxlength="75" class="w-full min-w-0 sm:w-1/2" />
@@ -163,7 +200,7 @@
                             <flux:table.column>Tempat Lahir</flux:table.column>
                             <flux:table.column>Tgl. Lahir</flux:table.column>
                             <flux:table.column>Nama Ibu</flux:table.column>
-                            @if ($canEditPatients)
+                            @if ($canManagePatientRow)
                                 <flux:table.column align="end" sticky>Aksi</flux:table.column>
                             @endif
                         </flux:table.columns>
@@ -191,17 +228,26 @@
                                     <flux:table.cell>{{ $patient->tmp_lahir ?: '—' }}</flux:table.cell>
                                     <flux:table.cell>{{ $patient->tgl_lahir ?: '—' }}</flux:table.cell>
                                     <flux:table.cell>{{ $patient->nm_ibu ?: '—' }}</flux:table.cell>
-                                    @if ($canEditPatients)
-                                        <flux:table.cell align="end" sticky class="bg-white dark:bg-zinc-900">
-                                            <flux:button type="button" size="xs" icon="pencil-square" variant="ghost"
-                                                :aria-label="'Edit pasien '.$patient->no_rkm_medis" wire:click.stop="beginPatientForm(@js($patient->no_rkm_medis))"
-                                                class="text-amber-700! enabled:cursor-pointer dark:text-amber-300!" />
+                                    @if ($canManagePatientRow)
+                                        <flux:table.cell align="end" sticky x-on:click.stop class="bg-white dark:bg-zinc-900">
+                                            <flux:dropdown position="bottom" align="end">
+                                                <flux:button type="button" size="xs" icon="ellipsis-horizontal" variant="ghost"
+                                                    :aria-label="'Aksi pasien '.$patient->no_rkm_medis" class="enabled:cursor-pointer" />
+                                                <flux:menu>
+                                                    @if ($canEditPatients)
+                                                        <flux:menu.item icon="pencil-square" wire:click="beginPatientForm(@js($patient->no_rkm_medis))" class="cursor-pointer">Edit</flux:menu.item>
+                                                    @endif
+                                                    @if ($canMergePatients)
+                                                        <flux:menu.item icon="arrows-pointing-in" wire:click="beginPatientMerge(@js($patient->no_rkm_medis))" class="cursor-pointer">Gabung data pasien</flux:menu.item>
+                                                    @endif
+                                                </flux:menu>
+                                            </flux:dropdown>
                                         </flux:table.cell>
                                     @endif
                                 </flux:table.row>
                             @empty
                                 <flux:table.row>
-                                    <flux:table.cell :colspan="8 + (int) $canCreateDeletePatients + (int) $canEditPatients" class="py-5">Pasien tidak ditemukan.</flux:table.cell>
+                                    <flux:table.cell :colspan="8 + (int) $canCreateDeletePatients + (int) $canManagePatientRow" class="py-5">Pasien tidak ditemukan.</flux:table.cell>
                                 </flux:table.row>
                             @endforelse
                         </flux:table.rows>

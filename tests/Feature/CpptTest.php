@@ -104,6 +104,7 @@ beforeEach(function () {
         $table->string('status');
         $table->unsignedTinyInteger('prioritas');
         $table->string('status_penyakit');
+        $table->string('nonSpesialis')->nullable()->default('true');
         $table->primary(['no_rawat', 'kd_penyakit', 'status']);
     });
 });
@@ -345,9 +346,12 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         'kesadaran' => 'Somnolence', 'pemeriksaan' => 'Objek Pemeriksaan Uji', 'rtl' => 'Plan Pemeriksaan Uji',
         'instruksi' => 'Instruksi terapi non obat terbaru',
     ]);
-    foreach (['D4' => 4, 'D2' => 2, 'D1' => 1, 'D3' => 3] as $code => $priority) {
+    foreach (['D4' => 4, 'D1' => 2, 'D2' => 1, 'D3' => 3] as $code => $priority) {
         $db->table('penyakit')->insert(['kd_penyakit' => $code, 'nm_penyakit' => 'Diagnosis prioritas '.$priority]);
-        $db->table('diagnosa_pasien')->insert(['no_rawat' => $visit, 'kd_penyakit' => $code, 'prioritas' => $priority, 'status' => 'Ralan', 'status_penyakit' => 'Baru']);
+        $db->table('diagnosa_pasien')->insert([
+            'no_rawat' => $visit, 'kd_penyakit' => $code, 'prioritas' => $priority, 'status' => 'Ralan',
+            'status_penyakit' => 'Baru', 'nonSpesialis' => [1 => 'false', 2 => 'true', 3 => null, 4 => 'true'][$priority],
+        ]);
     }
     foreach ([
         'pcare_kunjungan_umum' => ['2026-11-21', 'RIWAYAT-UMUM'],
@@ -461,6 +465,10 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         ->call('confirmPcareBridgingEdit')->assertDispatched('toast-show', slots: [
             'text' => 'Diagnosa pasien membutuhkan TACC.', 'heading' => 'Bridging belum tersimpan',
         ])->assertSet('bridgingFormOpen', true)
+        ->call('preparePcareBridgingEdit', ['kode-diagnosa-3' => 'D1'], '-1', '', 'subspesialis')
+        ->call('confirmPcareBridgingEdit')->assertDispatched('toast-show', slots: [
+            'text' => 'Diagnosa pasien membutuhkan TACC.', 'heading' => 'Bridging belum tersimpan',
+        ])->assertSet('bridgingFormOpen', true)
         ->call('closeBridgingForm')->assertSet('editingBridgingVisit', null)
         ->assertSee('Keluhan RIWAYAT-SPESIALIS')
         ->assertSee('90 hari tersisa')->assertSee('22/02/2027')
@@ -528,6 +536,11 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
         ->set('bloodDisorderSubspecialist', '30')->assertSet('bloodDisorderProvider', null)
         ->set('specialReferralCode', 'HIV')->assertSet('specialReferralProvider', null);
 
+    $prefilledDiagnoses = $page->instance()->bridgingPrefill()['visitFields'];
+    expect($prefilledDiagnoses['Diagnosa 1'])->toBe(['D2', 'Diagnosis prioritas 1', false])
+        ->and($prefilledDiagnoses['Diagnosa 2'])->toBe(['D1', 'Diagnosis prioritas 2', true])
+        ->and($prefilledDiagnoses['Diagnosa 3'])->toBe(['D3', 'Diagnosis prioritas 3', null]);
+
     $html = html_entity_decode($page->html(), ENT_QUOTES | ENT_HTML5);
     foreach (['Diagnosa 1', 'Diagnosa 2', 'Diagnosa 3'] as $label) {
         expect($html)->toContain('x-model="diagnoses[\''.$label.'\'][0]"', 'x-model="diagnoses[\''.$label.'\'][1]"');
@@ -537,6 +550,9 @@ test('CPPT bridging shows dated patient history and loads the form and selected 
     $writer = $this->mock(SavePcareBridging::class);
     $writer->shouldNotReceive('submit');
     $subspecialtyInput = ['tglDaftar' => '2026-11-26', 'kode-diagnosa-2' => 'R50.9'];
+    $page->call('savePcareBridging', ['kode-diagnosa-1' => 'D2', 'kode-diagnosa-3' => 'D1'], true, 'subspesialis', '', '')
+        ->assertDispatched('toast-show', slots: ['text' => 'Diagnosa pasien membutuhkan TACC.', 'heading' => 'Bridging belum tersimpan'])
+        ->assertSet('bridgingFormOpen', true);
     foreach (['', '-1'] as $missingTacc) {
         $page->call('savePcareBridging', $subspecialtyInput, true, 'subspesialis', $missingTacc, '')
             ->assertDispatched('toast-show', slots: ['text' => 'Diagnosa pasien membutuhkan TACC.', 'heading' => 'Bridging belum tersimpan'])
@@ -709,7 +725,7 @@ test('the CPPT save action stores selected diagnoses in order and ignores duplic
     ]);
 
     Livewire::test('rawat-jalan.cppt', ['visitNumber' => $visit, 'section' => 'diagnosa'])
-        ->call('saveCatalog', [['code' => 'B02'], ['code' => 'A01']])
+        ->call('saveCatalog', [['code' => 'B02', 'nonSpesialis' => false], ['code' => 'A01', 'nonSpesialis' => true]])
         ->assertHasNoErrors()
         ->assertSet('tab', 'data')
         ->assertSee('Diagnosa Kedua')
@@ -718,8 +734,8 @@ test('the CPPT save action stores selected diagnoses in order and ignores duplic
         ->call('saveCatalog', [['code' => 'B02']])
         ->assertHasErrors('catalog');
 
-    $this->assertDatabaseHas('diagnosa_pasien', ['no_rawat' => $visit, 'kd_penyakit' => 'B02', 'prioritas' => 1], 'khanza');
-    $this->assertDatabaseHas('diagnosa_pasien', ['no_rawat' => $visit, 'kd_penyakit' => 'A01', 'prioritas' => 2], 'khanza');
+    $this->assertDatabaseHas('diagnosa_pasien', ['no_rawat' => $visit, 'kd_penyakit' => 'B02', 'prioritas' => 1, 'nonSpesialis' => 'false'], 'khanza');
+    $this->assertDatabaseHas('diagnosa_pasien', ['no_rawat' => $visit, 'kd_penyakit' => 'A01', 'prioritas' => 2, 'nonSpesialis' => 'true'], 'khanza');
     $this->assertDatabaseCount('diagnosa_pasien', 2, 'khanza');
 });
 
@@ -878,19 +894,24 @@ test('the prescription save button targets the catalog form and saving generates
     $this->assertDatabaseHas('resep_dokter', ['no_resep' => '202611270001', 'kode_brng' => 'O01'], 'khanza');
 });
 
-test('the authenticated CPPT catalog caches diagnoses and returns only active medicines', function () {
+test('the authenticated CPPT catalog searches PCare on demand and returns only active medicines', function () {
     $this->actingAs(User::factory()->create(['khanza_admin' => true]));
     $khanza = DB::connection('khanza');
-    $khanza->table('penyakit')->insert(['kd_penyakit' => 'A01', 'nm_penyakit' => 'Diagnosa Uji']);
     $khanza->table('databarang')->insert([
         ['kode_brng' => 'O01', 'nama_brng' => 'Obat Aktif', 'kode_sat' => 'TAB', 'status' => '1'],
         ['kode_brng' => 'O02', 'nama_brng' => 'Obat Nonaktif', 'kode_sat' => 'TAB', 'status' => '0'],
     ]);
 
     $diagnoses = route('rawat-jalan.cppt.catalog', ['type' => 'diagnoses']);
-    $this->getJson($diagnoses)->assertExactJson(['items' => [['code' => 'A01', 'name' => 'Diagnosa Uji']]]);
-    $khanza->table('penyakit')->where('kd_penyakit', 'A01')->update(['nm_penyakit' => 'Nama Baru']);
-    $this->getJson($diagnoses)->assertExactJson(['items' => [['code' => 'A01', 'name' => 'Diagnosa Uji']]]);
+    $item = ['code' => 'R50', 'name' => 'Demam dari PCare', 'nonSpesialis' => true];
+    $pcare = Mockery::mock(PcareClient::class);
+    $pcare->shouldReceive('diagnosisReferences')->once()->with('Demam')->andReturn([$item]);
+    $pcare->shouldReceive('diagnosisReferences')->once()->with('R50')->andThrow(new RuntimeException('PCare unavailable'));
+    $this->app->instance(PcareClient::class, $pcare);
+
+    $this->getJson($diagnoses)->assertExactJson(['items' => []]);
+    $this->getJson($diagnoses.'?q=Demam')->assertOk()->assertExactJson(['items' => [$item]]);
+    $this->getJson($diagnoses.'?q=R50')->assertServiceUnavailable();
     $this->getJson(route('rawat-jalan.cppt.catalog', ['type' => 'medicines']))
         ->assertExactJson(['items' => [['code' => 'O01', 'name' => 'Obat Aktif', 'unit' => 'TAB']]]);
 });

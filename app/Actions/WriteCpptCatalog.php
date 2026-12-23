@@ -8,7 +8,7 @@ use Illuminate\Validation\ValidationException;
 
 class WriteCpptCatalog
 {
-    /** @param list<array{code: string}> $items */
+    /** @param list<array{code: string, nonSpesialis?: bool|null}> $items */
     public function saveDiagnoses(Builder $visitScope, array $items): void
     {
         $khanza = $visitScope->getConnection();
@@ -17,7 +17,7 @@ class WriteCpptCatalog
             $visit = $this->lockVisit($visitScope);
             $codes = array_column($items, 'code');
             if ($khanza->table('penyakit')->whereIn('kd_penyakit', $codes)->count() !== count($codes)) {
-                throw ValidationException::withMessages(['catalog' => 'Salah satu kode diagnosa sudah tidak tersedia.']);
+                throw ValidationException::withMessages(['catalog' => 'Salah satu kode diagnosa belum tersedia di master penyakit Khanza.']);
             }
 
             $existing = $khanza->table('diagnosa_pasien')->where('no_rawat', $visit->no_rawat)->where('status', 'Ralan');
@@ -38,13 +38,21 @@ class WriteCpptCatalog
                 ->pluck('diagnosis.kd_penyakit')->all();
 
             $rows = [];
+            $itemsByCode = array_column($items, null, 'code');
             foreach ($newCodes as $code) {
+                $item = $itemsByCode[$code];
+                $nonSpecialist = array_key_exists('nonSpesialis', $item) ? $item['nonSpesialis'] : true;
                 $rows[] = [
                     'no_rawat' => $visit->no_rawat,
                     'kd_penyakit' => $code,
                     'status' => 'Ralan',
                     'prioritas' => ++$priority,
                     'status_penyakit' => in_array($code, $history, true) ? 'Lama' : 'Baru',
+                    'nonSpesialis' => match ($nonSpecialist) {
+                        true => 'true',
+                        false => 'false',
+                        null => null,
+                    },
                 ];
             }
             $khanza->table('diagnosa_pasien')->insert($rows);

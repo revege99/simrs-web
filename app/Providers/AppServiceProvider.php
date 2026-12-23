@@ -51,6 +51,28 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('edit-khanza-patients', fn (User $user): bool => $user->can('manage-khanza-registration')
             || ($user->hasVerifiedEmail() && $user->khanza_doctor_code !== null));
 
+        Gate::define('merge-khanza-patients', function (User $user): bool {
+            if (! $user->hasVerifiedEmail()) {
+                return false;
+            }
+            if ($user->khanza_admin) {
+                return true;
+            }
+
+            $username = $user->khanza_staff_code ?? $user->khanza_doctor_code;
+            $key = config('simrs.khanza_auth.identifier_key');
+            if ($user->khanza_identity === null || ! filled($username) || ! filled($key)) {
+                return false;
+            }
+
+            try {
+                return DB::connection('khanza')->table('user')
+                    ->whereRaw('id_user = AES_ENCRYPT(?, ?)', [$username, $key])->where('gabung_rm', 'true')->exists();
+            } catch (QueryException) {
+                return false;
+            }
+        });
+
         Gate::define('view-khanza-outpatient-billing', function (User $user): bool {
             if (! $user->hasVerifiedEmail()) {
                 return false;

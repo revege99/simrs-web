@@ -762,7 +762,9 @@ new class extends Component
         }
         if ($withVisit && $referral === 'subspesialis' && in_array($tacc, ['', '-1', '0'], true)) {
             try {
-                $requiresTacc = $this->requiresReferralTacc($input, $edit !== null && $edit['referral'] === null);
+                $requiresTacc = $this->requiresReferralTacc(
+                    $input, $edit['visit'] ?? $this->visitNumber, $edit !== null && $edit['referral'] === null,
+                );
             } catch (Throwable) {
                 $this->toastBridgingFailure('Referensi diagnosa PCare belum dapat diperiksa. Coba lagi sebelum mengirim rujukan.');
 
@@ -826,8 +828,9 @@ new class extends Component
         Flux::toast(heading: 'Bridging belum tersimpan', text: $message, variant: 'danger');
     }
 
-    private function requiresReferralTacc(array $input, bool $checkPcare): bool
+    private function requiresReferralTacc(array $input, string $visitNumber, bool $checkPcare): bool
     {
+        $codes = [];
         foreach (['kode-diagnosa-1', 'kode-diagnosa-2', 'kode-diagnosa-3'] as $field) {
             $code = $input[$field] ?? null;
             if (! is_string($code) || blank($code) || mb_strlen(trim($code)) > 10) {
@@ -837,7 +840,24 @@ new class extends Component
             if (strcasecmp($code, $this->diagnosesRequiringTacc[$field] ?? '') === 0) {
                 return true;
             }
-            if ($checkPcare) {
+            $codes[] = $code;
+        }
+        if ($codes === []) {
+            return false;
+        }
+
+        $localFlags = DB::connection('khanza')->table('diagnosa_pasien')
+            ->where('no_rawat', $visitNumber)->where('status', 'Ralan')
+            ->pluck('nonSpesialis', 'kd_penyakit')->all();
+        $localFlags = array_change_key_case($localFlags, CASE_UPPER);
+        foreach ($codes as $code) {
+            if ($this->nonSpecialistFlag($localFlags[strtoupper($code)] ?? null) === true) {
+                return true;
+            }
+        }
+
+        if ($checkPcare) {
+            foreach (array_unique($codes) as $code) {
                 foreach (app(PcareClient::class)->diagnosisReferences($code) as $diagnosis) {
                     if (strcasecmp($diagnosis['code'], $code) === 0 && ($diagnosis['nonSpesialis'] ?? null) === true) {
                         return true;
@@ -1124,7 +1144,7 @@ new class extends Component
         preg_match('/^\s*(\d+)\s*\/\s*(\d+)\s*(?:mmHg)?\s*$/iD', (string) ($exam->tensi ?? ''), $pressure);
         $awareness = trim((string) ($exam->kesadaran ?? ''));
         $diagnoses = $this->outpatientDiagnoses()->orderBy('diagnosis.kd_penyakit')->limit(3)
-            ->get(['diagnosis.kd_penyakit', 'master.nm_penyakit']);
+            ->get(['diagnosis.kd_penyakit', 'master.nm_penyakit', 'diagnosis.nonSpesialis']);
 
         return [
             'poli' => $poli,
@@ -1147,9 +1167,9 @@ new class extends Component
                 'Alergi Udara' => ['00', 'Tidak Ada'],
                 'Alergi Obat' => ['00', 'Tidak Ada'],
                 'Tenaga Medis' => [$medic->kd_dokter_pcare ?? '', $medic->nm_dokter_pcare ?? ''],
-                'Diagnosa 1' => [$diagnoses[0]->kd_penyakit ?? '', $diagnoses[0]->nm_penyakit ?? ''],
-                'Diagnosa 2' => [$diagnoses[1]->kd_penyakit ?? '', $diagnoses[1]->nm_penyakit ?? ''],
-                'Diagnosa 3' => [$diagnoses[2]->kd_penyakit ?? '', $diagnoses[2]->nm_penyakit ?? ''],
+                'Diagnosa 1' => $this->bridgingDiagnosis($diagnoses[0]->kd_penyakit ?? '', $diagnoses[0]->nm_penyakit ?? '', $diagnoses[0]->nonSpesialis ?? null),
+                'Diagnosa 2' => $this->bridgingDiagnosis($diagnoses[1]->kd_penyakit ?? '', $diagnoses[1]->nm_penyakit ?? '', $diagnoses[1]->nonSpesialis ?? null),
+                'Diagnosa 3' => $this->bridgingDiagnosis($diagnoses[2]->kd_penyakit ?? '', $diagnoses[2]->nm_penyakit ?? '', $diagnoses[2]->nonSpesialis ?? null),
                 'Status Pulang' => ['3', 'Berobat Jalan'],
                 'Prognosa' => ['01', 'Sanam (Sembuh)'],
             ],
@@ -1160,6 +1180,10 @@ new class extends Component
     {
         $complaint = (string) ($record->keluhan ?? '');
         preg_match('/^(10|20|50)\b/', trim((string) ($record->care_type ?? '')), $care);
+        $diagnosisCodes = array_filter([$record->kdDiag1 ?? '', $record->kdDiag2 ?? '', $record->kdDiag3 ?? '']);
+        $flags = $diagnosisCodes === [] ? [] : DB::connection('khanza')->table('diagnosa_pasien')
+            ->where('no_rawat', $this->editingBridgingVisit['visit'])->where('status', 'Ralan')
+            ->whereIn('kd_penyakit', $diagnosisCodes)->pluck('nonSpesialis', 'kd_penyakit')->all();
 
         return [
             'poli' => (object) ['kd_poli_pcare' => $record->kdPoli ?? '', 'nm_poli_pcare' => $record->nmPoli ?? ''],
@@ -1187,13 +1211,28 @@ new class extends Component
                 'Alergi Udara' => [$record->KdAlergiUdara ?? '', $record->NmAlergiUdara ?? ''],
                 'Alergi Obat' => [$record->KdAlergiObat ?? '', $record->NmAlergiObat ?? ''],
                 'Tenaga Medis' => [$record->kdDokter ?? '', $record->nmDokter ?? ''],
-                'Diagnosa 1' => [$record->kdDiag1 ?? '', $record->nmDiag1 ?? ''],
-                'Diagnosa 2' => [$record->kdDiag2 ?? '', $record->nmDiag2 ?? ''],
-                'Diagnosa 3' => [$record->kdDiag3 ?? '', $record->nmDiag3 ?? ''],
+                'Diagnosa 1' => $this->bridgingDiagnosis($record->kdDiag1 ?? '', $record->nmDiag1 ?? '', $flags[$record->kdDiag1 ?? ''] ?? null),
+                'Diagnosa 2' => $this->bridgingDiagnosis($record->kdDiag2 ?? '', $record->nmDiag2 ?? '', $flags[$record->kdDiag2 ?? ''] ?? null),
+                'Diagnosa 3' => $this->bridgingDiagnosis($record->kdDiag3 ?? '', $record->nmDiag3 ?? '', $flags[$record->kdDiag3 ?? ''] ?? null),
                 'Status Pulang' => [$record->kdStatusPulang ?? '', $record->nmStatusPulang ?? ''],
                 'Prognosa' => [$record->KdPrognosa ?? '', $record->NmPrognosa ?? ''],
             ],
         ];
+    }
+
+    /** @return array{string, string, bool|null} */
+    private function bridgingDiagnosis(string $code, string $name, ?string $nonSpesialis): array
+    {
+        return [$code, $name, $this->nonSpecialistFlag($nonSpesialis)];
+    }
+
+    private function nonSpecialistFlag(?string $value): ?bool
+    {
+        return match (strtolower(trim($value ?? ''))) {
+            'true', '1' => true,
+            'false', '0' => false,
+            default => null,
+        };
     }
 
     public function filterBridgingHistory(): void
@@ -1332,7 +1371,7 @@ new class extends Component
 
         if ($this->section === 'diagnosa') {
             return $this->outpatientDiagnoses()
-                ->get(['diagnosis.prioritas', 'diagnosis.kd_penyakit', 'master.nm_penyakit', 'diagnosis.status_penyakit']);
+                ->get(['diagnosis.prioritas', 'diagnosis.kd_penyakit', 'master.nm_penyakit', 'diagnosis.status_penyakit', 'diagnosis.nonSpesialis']);
         }
 
         abort_unless($this->section === 'resep', 404);
@@ -1372,7 +1411,7 @@ new class extends Component
         $prescription = $this->section === 'resep';
         $rules = [
             'items' => ['required', 'array', 'list', 'min:1', 'max:100'],
-            'items.*' => ['array:code,quantity,directions'],
+            'items.*' => [$prescription ? 'array:code,quantity,directions' : 'array:code,nonSpesialis'],
             'items.*.code' => ['required', 'string', 'max:15', 'distinct'],
         ];
 
@@ -1390,6 +1429,8 @@ new class extends Component
                 }
             }
             unset($item);
+        } else {
+            $rules['items.*.nonSpesialis'] = ['nullable', 'boolean:strict'];
         }
 
         $validator = validator(['items' => $items, 'date' => $this->examDate, 'time' => $this->examTime], $rules, [
@@ -1420,6 +1461,10 @@ new class extends Component
             } else {
                 $writer->saveDiagnoses($this->scopedVisit(), $items);
             }
+        } catch (ValidationException $exception) {
+            $this->addError('catalog', $exception->validator->errors()->first());
+
+            return;
         } catch (UniqueConstraintViolationException) {
             $this->addError('catalog', $prescription ? 'No. Resep sudah dipakai. Generate nomor baru.' : 'Diagnosa sudah tercatat di Khanza.');
 
